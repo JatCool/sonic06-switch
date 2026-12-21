@@ -101,7 +101,7 @@ index 534e503..777285f 100644
      uint32_t saveGpr14Address = 0;
      uint32_t restFpr14Address = 0;
 diff --git a/XenonUtils/ppc_context.h b/XenonUtils/ppc_context.h
-index c81db43..13e2b18 100644
+index c81db43..81a6c86 100644
 --- a/XenonUtils/ppc_context.h
 +++ b/XenonUtils/ppc_context.h
 @@ -110,6 +110,16 @@
@@ -154,7 +154,7 @@ index c81db43..13e2b18 100644
      // Improve precision of intermediates by performing in double-precision and then rounding to single
      const simde__m256d aPd = simde_mm256_cvtps_pd(a);
      const simde__m256d bPd = simde_mm256_cvtps_pd(b);
-@@ -862,9 +884,119 @@ inline uint32_t PPCVmxDotProduct(const uint32_t* a, const uint32_t* b, uint32_t
+@@ -862,9 +884,141 @@ inline uint32_t PPCVmxDotProduct(const uint32_t* a, const uint32_t* b, uint32_t
      return PPCVmxDotProductPack(acc, ref, top);
  }
  
@@ -262,12 +262,34 @@ index c81db43..13e2b18 100644
 +
 +    return vdupq_n_f32(float(r));
 +}
++
++// PPC_VMX_FAST_DOT: not bit exact. The products are exact in f64 and their sum is truncated to 24 bits, so the result
++// is the guest's or its neighbour (1 ulp) unless terms cancel: the guest drops the low bits of each term before
++// adding, this does not. Denormal inputs are not flushed to zero, and inf/NaN follow IEEE. About a quarter of the
++// instructions of PPCVmxDotProductNeon.
++template <uint32_t Terms>
++inline float32x4_t PPCVmxDotProductNeonFast(float32x4_t a, float32x4_t b)
++{
++    if (Terms == 3)
++    {
++        // Both, so that an inf or NaN in the unused lane cannot reach the sum.
++        a = vsetq_lane_f32(0.0f, a, 0);
++        b = vsetq_lane_f32(0.0f, b, 0);
++    }
++
++    const float64x2_t low = vmulq_f64(vcvt_f64_f32(vget_low_f32(a)), vcvt_f64_f32(vget_low_f32(b)));
++    const float64x1_t sum = vdup_n_f64(vaddvq_f64(vfmaq_f64(low, vcvt_high_f64_f32(a), vcvt_high_f64_f32(b))));
++    const float64x1_t truncated = vreinterpret_f64_u64(vand_u64(vreinterpret_u64_f64(sum), vdup_n_u64(~((1ull << 29) - 1))));
++    return vdupq_n_f32(float(vget_lane_f64(truncated, 0)));
++}
 +#endif
 +
  template <uint32_t Terms>
  inline simde__m128 simde_mm_vmsumfp(simde__m128 a, simde__m128 b)
  {
-+#if defined(__aarch64__)
++#if defined(__aarch64__) && defined(PPC_VMX_FAST_DOT)
++    return PPCVmxDotProductNeonFast<Terms>(a, b);
++#elif defined(__aarch64__)
 +    return PPCVmxDotProductNeon<Terms>(a, b);
 +#endif
 +

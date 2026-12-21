@@ -123,6 +123,7 @@ elseif (NINTENDO_SWITCH)
         "os/switch/locale_switch.cpp"
         "os/switch/logger_switch.cpp"
         "os/switch/media_switch.cpp"
+        "os/switch/physics_perf_switch.cpp"
         "os/switch/process_switch.cpp"
         "os/switch/user_switch.cpp"
         "os/switch/version_switch.cpp"

@@ -4,7 +4,7 @@ This repository is a **Nintendo Switch fork of MarathonRecomp** (Sonic '06 stati
 the Switch build only: preset `switch-Release`, devkitPro (libnx + deko3d), code under `#ifdef __SWITCH__`.
 Don't break the upstream PC code paths, but don't spend time on them.
 
-Start every session by reading `docs/SWITCH_HANDOFF.md` ("Коротко" — state and open problems, "Робочий цикл" —
+Start every session by reading `docs/SWITCH_HANDOFF.md` ("Актуальний стан" — state and open problems, "Робочий цикл" —
 build/upload/logs) and `docs/SWITCH_PERF_PLAN.md` (current optimization plan). Write to the user in Ukrainian.
 
 - Build: `$env:TMP="$env:LOCALAPPDATA\Temp"; $env:TEMP=$env:TMP; cmake --build --preset switch-Release` (without TMP the

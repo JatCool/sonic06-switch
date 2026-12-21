@@ -44,6 +44,12 @@ endif()
 if (NINTENDO_SWITCH)
     # Tegra X1: 3x A57 usable by applications.
     add_compile_options(-mcpu=cortex-a57 "SHELL:-include ${CMAKE_SOURCE_DIR}/toolchains/switch_gcc_compat.h")
+    # vmsum3fp/vmsum4fp (dot products, 10-17% of the Havok step) summed in f64 instead of emulated bit for bit:
+    # 13-16 instructions instead of ~80, within 1 ulp of the guest unless terms cancel. OFF restores the exact one.
+    option(MARATHON_SWITCH_FAST_VMSUM "Switch: fast, not bit exact VMX dot products" ON)
+    if (MARATHON_SWITCH_FAST_VMSUM)
+        add_compile_definitions(PPC_VMX_FAST_DOT)
+    endif()
     # GCC-only error clang doesn't have: members named like their type (e.g. `Foo Foo;`) in game headers.
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
     # POSIX headers newlib lacks (sys/mman.h).

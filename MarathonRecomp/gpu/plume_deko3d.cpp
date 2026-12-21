@@ -186,11 +186,19 @@ extern "C" Result __wrap_threadStart(Thread *t)
     // pthreads (every game thread) are created on the process's default core with only that core allowed, so the
     // whole game shared one core. Spread them over the application cores and let the kernel move them.
     // (Pinning the main thread alone to core 0 was tried in perf33: FPS slightly lower.)
+    // Core 3 runs the system's own threads and is closed to most programs (the mask comes from the NPDM of whatever
+    // hosts us: 0x7 under a retail game or the usual forwarder). When it is open, every thread but the main one may
+    // also use it: the kernel moves a thread there only while cores 0-2 are busy. Unmeasured; set to false if the
+    // frame time gets less even.
+    static constexpr bool UseSystemCore = true;
+    static u32 s_extraCores = 0;
     static const u32 s_cores = []
     {
         u64 mask = 0;
         svcGetInfo(&mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
         const u32 cores = u32(mask) & 0x7;
+        if (UseSystemCore && cores != 0)
+            s_extraCores = u32(mask) & 0x8;
         s32 core;
         u64 affinity;
         if (cores != 0 && R_SUCCEEDED(svcGetThreadCoreMask(&core, &affinity, envGetMainThreadHandle())))
@@ -207,9 +215,10 @@ extern "C" Result __wrap_threadStart(Thread *t)
         for (s32 n = 0, k = 0; n < 3; n++) // the i-th set bit of s_cores, round robin
             if (s_cores & (1u << n) && k++ == s32(i % __builtin_popcount(s_cores)))
                 ideal = n;
-        const Result rc = svcSetThreadCoreMask(t->handle, ideal, s_cores);
+        const u32 allowed = s_cores | s_extraCores;
+        const Result rc = svcSetThreadCoreMask(t->handle, ideal, allowed);
         if (i < 64)
-            fprintf(stderr, "thread %u: core %d mask 0x%llX -> core %d mask 0x%X (rc 0x%X)\n", i, core, (unsigned long long)affinity, ideal, s_cores, rc);
+            fprintf(stderr, "thread %u: core %d mask 0x%llX -> core %d mask 0x%X (rc 0x%X)\n", i, core, (unsigned long long)affinity, ideal, allowed, rc);
     }
 
     return __real_threadStart(t);
@@ -245,6 +254,9 @@ static constexpr uint32_t DiagRepeats = 3, DiagLatency = 5; // frames from setti
 
 // Summed per frame in video.cpp, printed on the perf line.
 extern std::atomic<uint64_t> g_switchCpuFrameUs, g_switchRenderWaitUs, g_switchMainGuestWaitUs;
+// Havok step (os/switch/physics_perf_switch.cpp).
+extern std::atomic<uint64_t> g_switchPhysicsStepUs, g_switchPhysicsSlowestStepUs;
+extern std::atomic<uint32_t> g_switchPhysicsSteps, g_switchPhysicsActiveIslands, g_switchPhysicsMostActiveIslands, g_switchPhysicsInactiveIslands;
 
 namespace plume
 {
@@ -510,6 +522,14 @@ namespace plume
                 if (frames)
                     fprintf(stderr, "; main %.1f (of it waiting on game jobs %.1f) render wait %.1f ms", g_switchCpuFrameUs.exchange(0) / 1e3 / frames,
                         g_switchMainGuestWaitUs.exchange(0) / 1e3 / frames, g_switchRenderWaitUs.exchange(0) / 1e3 / frames);
+                // Havok: ms per frame and steps per frame (above 1: sub-stepping), then per step.
+                if (const uint32_t steps = g_switchPhysicsSteps.exchange(0); frames && steps)
+                {
+                    fprintf(stderr, "; physics %.1f ms in %.2f steps per frame, slowest step %.1f ms, islands active %.0f (most %u) asleep %.0f",
+                        g_switchPhysicsStepUs.exchange(0) / 1e3 / frames, double(steps) / frames, g_switchPhysicsSlowestStepUs.exchange(0) / 1e3,
+                        double(g_switchPhysicsActiveIslands.exchange(0)) / steps, g_switchPhysicsMostActiveIslands.exchange(0),
+                        double(g_switchPhysicsInactiveIslands.exchange(0)) / steps);
+                }
                 fputc('\n', stderr);
                 perfPresents += frames;
                 perfSeconds = 0;
