@@ -1,0 +1,17 @@
+# Sonic 2006 Switch Edition — notes for agents
+
+This repository is a **Nintendo Switch fork of MarathonRecomp** (Sonic '06 static recompilation). Work here is about
+the Switch build only: preset `switch-Release`, devkitPro (libnx + deko3d), code under `#ifdef __SWITCH__`.
+Don't break the upstream PC code paths, but don't spend time on them.
+
+Start every session by reading `docs/SWITCH_HANDOFF.md` ("Коротко" — state and open problems, "Робочий цикл" —
+build/upload/logs) and `docs/SWITCH_PERF_PLAN.md` (current optimization plan). Write to the user in Ukrainian.
+
+- Build: `$env:TMP="$env:LOCALAPPDATA\Temp"; $env:TEMP=$env:TMP; cmake --build --preset switch-Release` (without TMP the
+  compiler fails with "Cannot create temporary file in C:\WINDOWS\"). Fresh clone: run `switch/apply_patches.ps1` first.
+- Submodule changes live as patches in `switch/patches/`; re-export after editing a submodule.
+- Console loop (user's Switch over MTP from DBI): `switch/scripts/upload.ps1` (Windows asks "Confirm File Delete", the
+  user clicks Yes; the script verifies the hash), the user plays, then `switch/scripts/pull.ps1 runNN` → `out/logs/runNN`.
+  Keep each build's ELF (`out/logs/perfNN.elf`) to symbolize profiles and crash reports. `out/` is not in git.
+- Measure FPS/frame time with the `perf:` line in `stderr.txt`, not only with the profiler (it adds CPU load).
+- Never commit game files (`MarathonRecompLib/private/`, extracted game data).
