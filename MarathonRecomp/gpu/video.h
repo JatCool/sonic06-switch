@@ -71,6 +71,10 @@ struct TextureDescriptorAllocator
     Mutex mutex;
     uint32_t capacity = TEXTURE_DESCRIPTOR_NULL_COUNT;
     std::vector<uint32_t> freed;
+    // Freed indices wait a few frames: textures created on loading threads write their descriptor at once, and the
+    // GPU could still be reading the slot for a frame in flight (half-written address, GPU page fault mid-level).
+    std::vector<uint32_t> quarantine[3];
+    uint32_t quarantineIndex = 0;
 
     uint32_t allocate()
     {
@@ -95,7 +99,16 @@ struct TextureDescriptorAllocator
     {
         assert(value != NULL);
         std::lock_guard lock(mutex);
-        freed.push_back(value);
+        quarantine[quarantineIndex].push_back(value);
+    }
+
+    // Called once a frame, on the render thread.
+    void advanceFrame()
+    {
+        std::lock_guard lock(mutex);
+        quarantineIndex = (quarantineIndex + 1) % std::size(quarantine);
+        freed.insert(freed.end(), quarantine[quarantineIndex].begin(), quarantine[quarantineIndex].end());
+        quarantine[quarantineIndex].clear();
     }
 };
 

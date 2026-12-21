@@ -60,6 +60,7 @@ struct ImGuiTextPictureCrop
 
 extern const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsXenon;
 extern const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsPS3;
+extern const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsNintendo;
 extern const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsMouse;
 extern const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsKeyboard;
 

@@ -291,7 +291,8 @@ CONFIG_DEFINE_ENUM_LOCALE(EControllerIcons)
         {
             { EControllerIcons::Auto,        { "Auto", "Auto: the game will determine which icons to use based on the current input device." } },
             { EControllerIcons::Xbox,        { "Xbox", "" } },
-            { EControllerIcons::PlayStation, { "PlayStation", "" } }
+            { EControllerIcons::PlayStation, { "PlayStation", "" } },
+            { EControllerIcons::Nintendo,    { "Nintendo", "" } }
         }
     },
     {
@@ -299,7 +300,8 @@ CONFIG_DEFINE_ENUM_LOCALE(EControllerIcons)
         {
             { EControllerIcons::Auto,        { "自動検出", "自動検出: コントローラーアイコンを使用している入力デバイスに応じて自動的に決定します" } },
             { EControllerIcons::Xbox,        { "Xbox", "" } },
-            { EControllerIcons::PlayStation, { "PlayStation", "" } }
+            { EControllerIcons::PlayStation, { "PlayStation", "" } },
+            { EControllerIcons::Nintendo,    { "Nintendo", "" } }
         }
     },
     {
@@ -307,7 +309,8 @@ CONFIG_DEFINE_ENUM_LOCALE(EControllerIcons)
         {
             { EControllerIcons::Auto,        { "Auto", "Auto: Das Spiel erkennt automatisch deinen Controller um die Symbole dementsprechend anzupassen." } },
             { EControllerIcons::Xbox,        { "Xbox", "" } },
-            { EControllerIcons::PlayStation, { "PlayStation", "" } }
+            { EControllerIcons::PlayStation, { "PlayStation", "" } },
+            { EControllerIcons::Nintendo,    { "Nintendo", "" } }
         }
     },
     {
@@ -315,7 +318,8 @@ CONFIG_DEFINE_ENUM_LOCALE(EControllerIcons)
         {
             { EControllerIcons::Auto,        { "Auto", "Auto : le jeu déterminera automatiquement quelles icônes utiliser en fonction du périphérique d'entrée." } },
             { EControllerIcons::Xbox,        { "Xbox", "" } },
-            { EControllerIcons::PlayStation, { "PlayStation", "" } }
+            { EControllerIcons::PlayStation, { "PlayStation", "" } },
+            { EControllerIcons::Nintendo,    { "Nintendo", "" } }
         }
     },
     {
@@ -323,7 +327,8 @@ CONFIG_DEFINE_ENUM_LOCALE(EControllerIcons)
         {
             { EControllerIcons::Auto,        { "Auto", "Auto: el juego determinará de forma automática qué iconos utilizar dependiendo del dispositivo de entrada actual." } },
             { EControllerIcons::Xbox,        { "Xbox", "" } },
-            { EControllerIcons::PlayStation, { "PlayStation", "" } }
+            { EControllerIcons::PlayStation, { "PlayStation", "" } },
+            { EControllerIcons::Nintendo,    { "Nintendo", "" } }
         }
     },
     {
@@ -331,7 +336,8 @@ CONFIG_DEFINE_ENUM_LOCALE(EControllerIcons)
         {
             { EControllerIcons::Auto,        { "Auto", "Auto: il gioco determinerà quali icone da utilizzare in base al dispositivo di input attuale." } },
             { EControllerIcons::Xbox,        { "Xbox", "" } },
-            { EControllerIcons::PlayStation, { "PlayStation", "" } }
+            { EControllerIcons::PlayStation, { "PlayStation", "" } },
+            { EControllerIcons::Nintendo,    { "Nintendo", "" } }
         }
     }
 };

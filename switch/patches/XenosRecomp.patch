@@ -1,0 +1,218 @@
+diff --git a/XenosRecomp/shader_recompiler.cpp b/XenosRecomp/shader_recompiler.cpp
+index ce6aca5..9624344 100644
+--- a/XenosRecomp/shader_recompiler.cpp
++++ b/XenosRecomp/shader_recompiler.cpp
+@@ -1432,10 +1432,60 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+ 
+     out += "\n#else\n\n";
+ 
++    // Constants sorted by register index: DXC rejects packoffsets that go backwards (hit by the DEKO3D/cbuffer path).
++    std::vector<uint32_t> sortedConstants;
++    for (uint32_t k = 0; k < constantTableContainer->constantTable.constants; k++)
++        sortedConstants.push_back(k);
++
++    std::stable_sort(sortedConstants.begin(), sortedConstants.end(), [&](uint32_t a, uint32_t b)
++    {
++        auto registerIndex = [&](uint32_t n)
++        {
++            return reinterpret_cast<const ConstantInfo*>(constantTableData +
++                constantTableContainer->constantTable.constantInfo + n * sizeof(ConstantInfo))->registerIndex.get();
++        };
++        return registerIndex(a) < registerIndex(b);
++    });
++
++    // DEKO3D: one flat array. The name(INDEX) macros index past a constant's declared size on purpose (bone
++    // palettes, glyph tables); D3D12 reads the raw cbuffer there, but the deko3d compiler clamps to the declared
++    // array, which tore skinned meshes and dropped text glyphs.
++    {
++        const uint32_t constantCount = isPixelShader ? 224 : 256;
++        out += "#ifdef DEKO3D\n";
++        println("cbuffer {}ShaderConstants : register(b{}, space4)", isPixelShader ? "Pixel" : "Vertex", isPixelShader ? 1 : 0);
++        println("{{\n\tfloat4 g_ShaderConstants[{}] : packoffset(c0);\n}};", constantCount);
++
++        for (uint32_t i : sortedConstants)
++        {
++            const auto constantInfo = reinterpret_cast<const ConstantInfo*>(
++                constantTableData + constantTableContainer->constantTable.constantInfo + i * sizeof(ConstantInfo));
++
++            if (constantInfo->registerSet != RegisterSet::Float4)
++                continue;
++
++            const char* constantName = reinterpret_cast<const char*>(constantTableData + constantInfo->name);
++            uint32_t registerIndex = constantInfo->registerIndex.get();
++
++            if (constantInfo->registerCount > 1)
++            {
++                uint32_t tailCount = constantCount - registerIndex;
++                println("#define {0}(INDEX) selectWrapper((INDEX) < {1}, g_ShaderConstants[{2} + min(INDEX, {3})], 0.0)",
++                    constantName, tailCount, registerIndex, tailCount - 1);
++            }
++            else
++            {
++                println("#define {} g_ShaderConstants[{}]", constantName, registerIndex);
++            }
++        }
++
++        out += "#else\n";
++    }
++
+     println("cbuffer {}ShaderConstants : register(b{}, space4)", isPixelShader ? "Pixel" : "Vertex", isPixelShader ? 1 : 0);
+     out += "{\n";
+ 
+-    for (uint32_t i = 0; i < constantTableContainer->constantTable.constants; i++)
++    for (uint32_t i : sortedConstants)
+     {
+         const auto constantInfo = reinterpret_cast<const ConstantInfo*>(
+             constantTableData + constantTableContainer->constantTable.constantInfo + i * sizeof(ConstantInfo));
+@@ -1459,28 +1509,35 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+         }
+     }
+ 
+-    out += "};\n\n";
++    out += "};\n";
++    out += "#endif\n\n";
+ 
+     out += "cbuffer SharedConstants : register(b2, space4)\n";
+     out += "{\n";
+ 
+-    for (uint32_t i = 0; i < constantTableContainer->constantTable.constants; i++)
++    // Dimension-major, then register order, so packoffsets increase monotonically.
++    for (size_t j = 0; j <= std::size(TEXTURE_DIMENSIONS); j++)
+     {
+-        const auto constantInfo = reinterpret_cast<const ConstantInfo*>(
+-            constantTableData + constantTableContainer->constantTable.constantInfo + i * sizeof(ConstantInfo));
+-
+-        if (constantInfo->registerSet == RegisterSet::Sampler)
++        for (uint32_t i : sortedConstants)
+         {
++            const auto constantInfo = reinterpret_cast<const ConstantInfo*>(
++                constantTableData + constantTableContainer->constantTable.constantInfo + i * sizeof(ConstantInfo));
++
++            if (constantInfo->registerSet != RegisterSet::Sampler)
++                continue;
++
+             const char* constantName = reinterpret_cast<const char*>(constantTableData + constantInfo->name);
+ 
+-            for (size_t j = 0; j < std::size(TEXTURE_DIMENSIONS); j++)
++            if (j < std::size(TEXTURE_DIMENSIONS))
+             {
+                 println("\tuint {}_Texture{}DescriptorIndex : packoffset(c{}.{});",
+                     constantName, TEXTURE_DIMENSIONS[j], j * 4 + constantInfo->registerIndex / 4, SWIZZLES[constantInfo->registerIndex % 4]);
+             }
+-
+-            println("\tuint {}_SamplerDescriptorIndex : packoffset(c{}.{});",
+-                constantName, 4 * std::size(TEXTURE_DIMENSIONS) + constantInfo->registerIndex / 4, SWIZZLES[constantInfo->registerIndex % 4]);
++            else
++            {
++                println("\tuint {}_SamplerDescriptorIndex : packoffset(c{}.{});",
++                    constantName, 4 * std::size(TEXTURE_DIMENSIONS) + constantInfo->registerIndex / 4, SWIZZLES[constantInfo->registerIndex % 4]);
++            }
+         }
+     }
+ 
+@@ -1716,7 +1773,7 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+ 
+         out += "\tInterpolators input,\n";
+ 
+-        out += "#ifdef __spirv__\n";
++        out += "#if defined(__spirv__) || defined(DEKO3D_SPIRV)\n"; // set by toolchains/shader_common_deko.h, which undefs __spirv__
+         out += "\tin bool iFace : SV_IsFrontFace\n";
+         out += "#else\n";
+         out += "\tin uint iFace : SV_IsFrontFace\n";
+@@ -1944,6 +2001,13 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+     uint32_t instrSize = shader->size;
+     bool simpleControlFlow = true;
+ 
++    // Open ifs by end address, to recognize if/else: an unconditional jump right before the end of the innermost if,
++    // forward and within the enclosing one. Anything else needs the pc loop, which compilers blow up (uam: 15-35x).
++    std::vector<uint32_t> openIfs;
++    bool hasLoop = false;
++    bool hasElse = false;
++    uint32_t scanPc = 0;
++
+     while (instrAddress < instrSize)
+     {
+         code0 = controlFlowCode[0];
+@@ -1955,6 +2019,11 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+         {
+             uint32_t address = 0;
+ 
++            while (!openIfs.empty() && openIfs.back() <= scanPc)
++                openIfs.pop_back();
++
++            ++scanPc;
++
+             switch (cfInstr.opcode)
+             {
+             case ControlFlowOpcode::Exec:
+@@ -1976,13 +2045,33 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+ 
+             case ControlFlowOpcode::CondJmp:
+             {
+-                if (cfInstr.condJmp.isUnconditional || cfInstr.condJmp.direction)
++                const uint32_t target = cfInstr.condJmp.address;
++
++                if (cfInstr.condJmp.direction || target < scanPc)
++                {
+                     simpleControlFlow = false;
++                }
++                else if (cfInstr.condJmp.isUnconditional)
++                {
++                    hasElse = true;
++
++                    if (openIfs.empty() || openIfs.back() != scanPc || (openIfs.size() > 1 && target > openIfs[openIfs.size() - 2]))
++                        simpleControlFlow = false;
++                    else
++                        openIfs.back() = target;
++                }
+                 else
+-                    ++ifEndLabels[cfInstr.condJmp.address];
++                {
++                    ++ifEndLabels[target];
++                    openIfs.push_back(target);
++                }
+ 
+                 break;
+             }
++
++            case ControlFlowOpcode::LoopStart:
++                hasLoop = true;
++                break;
+             }
+ 
+             if (address != 0)
+@@ -1993,6 +2082,9 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+         instrAddress += 12;
+     }
+ 
++    if (hasLoop && hasElse)
++        simpleControlFlow = false;
++
+     if (simpleControlFlow)
+     {
+         out += '\n';
+@@ -2112,9 +2204,22 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
+ 
+             case ControlFlowOpcode::CondJmp:
+             {
+-                if (cfInstr.condJmp.isUnconditional)
++                if (cfInstr.condJmp.isUnconditional && simpleControlFlow)
++                {
++                    // The if that would end at the next instruction gets an else up to the jump target.
++                    --ifEndLabels[pc];
++                    ++ifEndLabels[cfInstr.condJmp.address];
++                    --indentation;
++                    indent();
++                    out += "}\n";
++                    indent();
++                    out += "else\n";
++                    indent();
++                    out += "{\n";
++                    ++indentation;
++                }
++                else if (cfInstr.condJmp.isUnconditional)
+                 {
+-                    assert(!simpleControlFlow);
+                     println("\t\t\tpc = {};", uint32_t(cfInstr.condJmp.address));
+                     out += "\t\t\tcontinue;\n";
+                 }

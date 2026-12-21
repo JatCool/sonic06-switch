@@ -4,6 +4,9 @@
 #include <kernel/function.h>
 #include <kernel/memory.h>
 #include <shader/shader_cache.h>
+#ifdef __SWITCH__
+#include <shader/dksh_cache.h>
+#endif
 #include <user/config.h>
 
 #include "gpu/shader/shaders.h"
@@ -21,6 +24,13 @@ std::unique_ptr<GuestShader> g_conditionalSurveyPSShader;
 
 void LoadEmbeddedResources()
 {
+#ifdef __SWITCH__
+    // deko3d only uses the pre-converted DKSH cache (MarathonRecompLib/CMakeLists.txt).
+    g_shaderCache = std::make_unique<uint8_t[]>(g_dkshCacheDecompressedSize);
+    ZSTD_decompress(g_shaderCache.get(), g_dkshCacheDecompressedSize, g_compressedDkshCache, g_dkshCacheCompressedSize);
+    return;
+#endif
+
     switch (g_backend)
     {
     case Backend::VULKAN:
@@ -108,6 +118,22 @@ RenderShader* GetOrLinkShader(GuestShader* guestShader, uint32_t specConstants, 
             switch (g_backend) {
             case Backend::VULKAN:
             {
+#ifdef __SWITCH__
+                // Spec constants come through UBO 3 on deko3d, so the base shader is all there is.
+                const auto* dkshEnd = g_dkshCacheEntries + g_dkshCacheEntryCount;
+                const auto* dkshEntry = std::lower_bound(g_dkshCacheEntries, dkshEnd, guestShader->shaderCacheEntry->hash,
+                    [](const DkshCacheEntry& lhs, uint64_t rhs) { return lhs.hash < rhs; });
+
+                if (dkshEntry == dkshEnd || dkshEntry->hash != guestShader->shaderCacheEntry->hash)
+                {
+                    LOGF_ERROR("No DKSH shader for {:x}", guestShader->shaderCacheEntry->hash);
+                    break;
+                }
+
+                guestShader->shader = Video::GetRenderDevice()->createShader(g_shaderCache.get() + dkshEntry->offset,
+                    dkshEntry->size, "shaderMain", RenderShaderFormat::SPIRV);
+                break;
+#endif
                 auto compressedSpirvData = g_shaderCache.get() + guestShader->shaderCacheEntry->spirvOffset;
 
                 std::vector<uint8_t> decoded(smolv::GetDecodedBufferSize(compressedSpirvData, guestShader->shaderCacheEntry->spirvSize));
@@ -131,8 +157,9 @@ RenderShader* GetOrLinkShader(GuestShader* guestShader, uint32_t specConstants, 
             }
             }
 
-#ifdef _DEBUG
-            guestShader->shader->setName(fmt::format("{}:{:x}", guestShader->shaderCacheEntry->filename, guestShader->shaderCacheEntry->hash));
+#if defined(_DEBUG) || defined(__SWITCH__) // Switch: names show up in the deko3d fault trace
+            if (guestShader->shader != nullptr)
+                guestShader->shader->setName(fmt::format("{}:{:x}", guestShader->shaderCacheEntry->filename, guestShader->shaderCacheEntry->hash));
 #endif
         }
 

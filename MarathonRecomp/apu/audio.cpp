@@ -1,4 +1,8 @@
+#ifdef __SWITCH__
+#include "driver/audren_driver.h"
+#else
 #include "driver/sdl3_driver.h"
+#endif
 
 #include <apu/audio.h>
 #include <cpu/guest_thread.h>
@@ -82,7 +86,11 @@ static void CreateAudioDriver()
     }
 #endif
 
+#ifdef __SWITCH__
+    g_driver = std::make_unique<AudrenAudioDriver>(surround);
+#else
     g_driver = std::make_unique<SDL3AudioDriver>(surround);
+#endif
 }
 
 void XAudioInitializeSystem()

@@ -17,4 +17,6 @@ namespace os::registry
 #include <os/linux/registry_linux.inl>
 #elif defined(__APPLE__)
 #include <os/macos/registry_macos.inl>
+#elif defined(__SWITCH__)
+#include <os/switch/registry_switch.inl>
 #endif

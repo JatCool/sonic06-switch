@@ -16,7 +16,9 @@
 #include <utils/host_thread.h>
 #include <decompressor.h>
 #include <exports.h>
+#ifndef __SWITCH__
 #include <nfd.h>
+#endif
 #include <sdl_listener.h>
 
 #include <res/images/installer/install_001.dds.h>
@@ -473,6 +475,14 @@ static void DrawProgressBar(ImVec2 originMin, ImVec2 originMax, float progress)
     drawList->AddRectFilled(gaugeMin, { gaugeMin.x + (gaugeMax.x - gaugeMin.x) * progress, gaugeMax.y }, IM_COL32(112, 250, 255, 255 * g_alphaMotion), Scale(10, true));
 }
 
+#ifdef __SWITCH__
+// No file dialogs on Switch: the game is installed on PC and copied to the SD card.
+static void PickerThreadProcess()
+{
+    g_currentPickerErrorMessage = "File picker is not available on Nintendo Switch.";
+    g_currentPickerResultsReady = true;
+}
+#else
 static bool ConvertPathSet(const nfdpathset_t *pathSet, std::list<std::filesystem::path> &filePaths)
 {
     nfdpathsetsize_t pathSetCount = 0;
@@ -526,6 +536,7 @@ static void PickerThreadProcess()
 
     g_currentPickerResultsReady = true;
 }
+#endif
 
 static void PickerStart(bool folderMode)
 {
@@ -1407,7 +1418,9 @@ bool InstallerWizard::Run(std::filesystem::path installPath, bool skipGame)
     g_installPath = installPath;
 
     EmbeddedPlayer::Init();
+#ifndef __SWITCH__
     NFD_Init();
+#endif
 
     if (skipGame)
     {
@@ -1439,7 +1452,9 @@ bool InstallerWizard::Run(std::filesystem::path installPath, bool skipGame)
 
     Fader::FadeIn(0);
     ButtonWindow::Close();
+#ifndef __SWITCH__
     NFD_Quit();
+#endif
     EmbeddedPlayer::Shutdown();
     InstallerWizard::Shutdown();
 

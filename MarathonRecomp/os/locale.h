@@ -10,4 +10,9 @@ namespace os::locale
     };
 
     std::string ConvertToUTF8(Encoding in_encoding, const std::string& in_rStr);
+
+#ifdef __SWITCH__
+    // System language code such as "en-US" or "ja", empty on failure.
+    std::string GetSystemLanguageCode();
+#endif
 }

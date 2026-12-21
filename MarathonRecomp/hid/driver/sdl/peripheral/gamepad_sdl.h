@@ -52,6 +52,13 @@ namespace HID
                     result = PeripheralVendor::PlayStation;
                     break;
 
+                case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+                case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+                case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+                case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+                    result = PeripheralVendor::Nintendo;
+                    break;
+
                 default:
                     result = PeripheralVendor::Xbox;
                     break;

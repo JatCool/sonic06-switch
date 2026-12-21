@@ -1,0 +1,4 @@
+# exceptions = functions with live-in registers + their callers, functions reading callee output + those callees, setjmp users
+my($dir,$all)=@ARGV; my(%entry,%ex); open A,$all; while(<A>){ next if /__(save|rest)/; if(/^ENTRY __imp__sub_(\w+)/){$entry{$1}=1;$ex{$1}='entry'} elsif(/^AFTER __imp__sub_(\w+) sub_(\w+)/){$ex{$1}||='after';$ex{$2}||='callee'} elsif(/^AFTER/){print STDERR "? $_"} }
+for my $f(glob "$dir/ppc_recomp.*.cpp"){open F,$f;my $n;while(<F>){if(/^PPC_FUNC_IMPL\(__imp__sub_(\w+)\)/){$n=$1} elsif(/^\s*sub_(\w+)\(ctx, base\)/&&$entry{$1}&&$n){$ex{$n}||="calls $1"} elsif(/setjmp\(/){$ex{$n}||='setjmp'}}}
+my %k;$k{(split' ',$ex{$_})[0]}++ for keys%ex; print STDERR join(', ',map{"$_ $k{$_}"}keys%k),"; total ".keys(%ex)."\n"; print STDERR join(' ',map{"$_:$ex{$_}"}grep{$ex{$_}=~/calls|setjmp/}sort keys%ex),"\n"; my @l=map{"0x$_"}sort keys%ex; while(@l){print "    ".join(', ',splice(@l,0,10)).",\n"}

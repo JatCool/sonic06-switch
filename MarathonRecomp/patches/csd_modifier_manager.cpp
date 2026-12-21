@@ -9,7 +9,9 @@
 #include <app.h>
 #include <cinttypes>
 #include <decompressor.h>
+#ifndef __SWITCH__
 #include <nfd.h>
+#endif
 #include <xxHashMap.h>
 
 struct CsdProjectInfo
@@ -1091,6 +1093,7 @@ void CsdModifierManager::DrawDebug()
             ImGui::EndChild();
             ImGui::Separator();
 
+#ifndef __SWITCH__ // No file dialogs on Switch.
             if (ImGui::Button("Export", { ImGui::GetContentRegionAvail().x, 0.0f }))
             {
                 NFD_Init();
@@ -1117,6 +1120,7 @@ void CsdModifierManager::DrawDebug()
 
                 NFD_Quit();
             }
+#endif
         }
     }
 

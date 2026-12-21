@@ -58,6 +58,9 @@ add_compile_options(
 
 if (WIN32)
     add_compile_options(/fp:strict)
+elseif (NINTENDO_SWITCH)
+    # devkitA64 is GCC, which has no -ffp-model.
+    add_compile_options(-ffp-contract=off)
 else()
     add_compile_options(-ffp-model=strict)
 endif()
@@ -113,6 +116,17 @@ elseif (APPLE)
         "os/macos/user_macos.cpp"
         "os/macos/version_macos.cpp"
     )
+elseif (NINTENDO_SWITCH)
+    set(MARATHON_RECOMP_OS_CXX_SOURCES
+        "os/switch/boot_screen_switch.cpp"
+        "os/switch/guest_math_switch.cpp"
+        "os/switch/locale_switch.cpp"
+        "os/switch/logger_switch.cpp"
+        "os/switch/media_switch.cpp"
+        "os/switch/process_switch.cpp"
+        "os/switch/user_switch.cpp"
+        "os/switch/version_switch.cpp"
+    )
 endif()
 
 set(MARATHON_RECOMP_CPU_CXX_SOURCES
@@ -140,8 +154,13 @@ set(MARATHON_RECOMP_APU_CXX_SOURCES
     "apu/audio.cpp"
     "apu/xma_decoder.cpp"
     "apu/embedded_player.cpp"
-    "apu/driver/sdl3_driver.cpp"
 )
+
+if (NINTENDO_SWITCH)
+    list(APPEND MARATHON_RECOMP_APU_CXX_SOURCES "apu/driver/audren_driver.cpp")
+else()
+    list(APPEND MARATHON_RECOMP_APU_CXX_SOURCES "apu/driver/sdl3_driver.cpp")
+endif()
 
 set(MARATHON_RECOMP_HID_CXX_SOURCES
     "hid/hid.cpp"
@@ -369,6 +388,24 @@ elseif (APPLE)
                 VERBATIM
         )
     endif()
+elseif (NINTENDO_SWITCH)
+    CreateVersionString(
+        VERSION_TXT ${VERSION_TXT}
+        OUTPUT_VAR SWITCH_NACP_VERSION
+    )
+
+    add_executable(MarathonRecomp ${MARATHON_RECOMP_CXX_SOURCES})
+
+    nx_generate_nacp(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MarathonRecomp.nacp"
+        NAME "Sonic 2006 Switch Edition"
+        AUTHOR "sonicnext-dev"
+        VERSION "${SWITCH_NACP_VERSION}"
+    )
+
+    # The game icon (game_icon.png) at the 256x256 JPEG size hbmenu wants.
+    nx_create_nro(MarathonRecomp NACP "${CMAKE_CURRENT_BINARY_DIR}/MarathonRecomp.nacp"
+        ICON "${CMAKE_SOURCE_DIR}/MarathonRecompResources/images/game_icon_switch.jpg")
 else()
     add_executable(MarathonRecomp ${MARATHON_RECOMP_CXX_SOURCES})
 
@@ -433,7 +470,6 @@ target_link_libraries(MarathonRecomp PRIVATE
     fmt::fmt
     libzstd_static
     msdf-atlas-gen::msdf-atlas-gen
-    nfd::nfd
     o1heap
     XenonUtils
     SDL3::SDL3-static
@@ -442,10 +478,38 @@ target_link_libraries(MarathonRecomp PRIVATE
     MarathonRecompLib
     xxHash::xxhash
     CURL::libcurl
-    plume
 )
 
+if (NINTENDO_SWITCH)
+    # -O2 leaves the per-draw constant/vertex byte swaps scalar (4-byte stores into uncached memory).
+    target_compile_options(MarathonRecomp PRIVATE -O3)
+    # Headers only: no plume backend is built on Switch.
+    # PLUME_SDL3_VULKAN_ENABLED only makes plume's RenderWindow an SDL_Window* (no Vulkan is used).
+    target_include_directories(MarathonRecomp PRIVATE ${MARATHON_RECOMP_THIRDPARTY_ROOT}/plume)
+    target_compile_definitions(MarathonRecomp PRIVATE PLUME_SDL3_VULKAN_ENABLED)
+    # plume backend for deko3d, standing in for Vulkan (gpu/plume_deko3d.h).
+    target_sources(MarathonRecomp PRIVATE "gpu/plume_deko3d.cpp" "gpu/plume_deko3d_convert.cpp")
+    target_link_libraries(MarathonRecomp PRIVATE deko3d z) # z: native inflate for the guest archive loader (guest_math_switch.cpp)
+    # deko3d aborts on a failed dequeue without the reason; plume_deko3d.cpp logs and retries it.
+    target_link_options(MarathonRecomp PRIVATE "-Wl,--wrap=nwindowDequeueBuffer" "-Wl,--wrap=nvGpuChannelGetErrorNotification" "-Wl,--wrap=nvGpuChannelGetErrorInfo" "-Wl,--wrap=threadStart")
+    # imgui's default "open URL" helper forks and execs; neither exists on Switch.
+    target_compile_definitions(MarathonRecomp PRIVATE IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
+    set_source_files_properties("${MARATHON_RECOMP_THIRDPARTY_ROOT}/implot/implot.cpp" PROPERTIES
+        COMPILE_OPTIONS "-include;${CMAKE_SOURCE_DIR}/toolchains/switch_include/timegm.h")
+else()
+    target_link_libraries(MarathonRecomp PRIVATE plume)
+endif()
+
 target_link_libraries(MarathonRecomp PRIVATE ffmpeg)
+
+if (NINTENDO_SWITCH)
+    # TODO(switch phase 3): ffmpeg-core/SDL3 targets above must be swapped for switch-ffmpeg / SDL fork or libnx drivers.
+    # TODO(switch phase 4): replace plume with a deko3d backend.
+    # TODO(switch phase 0): fmt, zstd, curl, xxhash etc. come from devkitPro portlibs (pacman switch-*) instead of vcpkg.
+    target_link_libraries(MarathonRecomp PRIVATE nx)
+else()
+    target_link_libraries(MarathonRecomp PRIVATE nfd::nfd)
+endif()
 
 target_include_directories(MarathonRecomp PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -464,6 +528,15 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux")
 endif()
 
 target_precompile_headers(MarathonRecomp PUBLIC ${MARATHON_RECOMP_PRECOMPILED_HEADERS})
+
+if (NINTENDO_SWITCH)
+    # No vcpkg here, so take dxc from the host.
+    find_program(DIRECTX_DXC_TOOL NAMES dxc PATHS "${MARATHON_RECOMP_HOST_TOOLS_DIR}" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    # Engine shaders go dxc (SPIR-V) -> spirv-cross -> uam (DKSH), see toolchains/engine_shader_to_dksh.ps1.
+    find_program(SPIRV_CROSS_TOOL NAMES spirv-cross PATHS "${MARATHON_RECOMP_HOST_TOOLS_DIR}" "${CMAKE_SOURCE_DIR}/thirdparty/vcpkg/installed/x64-windows-static/tools/spirv-cross" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_program(UAM_TOOL NAMES uam PATHS "$ENV{DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_program(POWERSHELL_TOOL NAMES powershell pwsh NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+endif()
 
 set(HLSL_SHADERS_IN_PATH ${CMAKE_CURRENT_SOURCE_DIR}/gpu/shader/hlsl)
 set(MSL_SHADERS_IN_PATH ${CMAKE_CURRENT_SOURCE_DIR}/gpu/shader/msl)
@@ -501,6 +574,25 @@ function(compile_shader FILE_PATH TARGET_NAME)
         )
         target_sources(MarathonRecomp PRIVATE ${HLSL_FILE_OUT_PATH}.dxil.h)
         set_property(GLOBAL APPEND PROPERTY MARATHON_RECOMP_SHADER_HEADERS "gpu/shader/hlsl/${FILE_PATH}.hlsl.dxil.h")
+    endif()
+    if (NINTENDO_SWITCH)
+        set(IS_VERTEX_SHADER "frag")
+        if (TARGET_NAME STREQUAL "vs_6_0")
+            set(IS_VERTEX_SHADER "vert")
+        endif()
+        add_custom_command(
+            OUTPUT ${HLSL_FILE_OUT_PATH}.spv
+            COMMAND ${DIRECTX_DXC_TOOL} -T ${TARGET_NAME} -HV 2021 -all-resources-bound -spirv -fvk-use-dx-layout ${ARGN} -DMARATHON_RECOMP -E shaderMain -Fo ${HLSL_FILE_OUT_PATH}.spv ${HLSL_FILE_PATH}
+            DEPENDS ${HLSL_FILE_PATH}
+        )
+        add_custom_command(
+            OUTPUT ${HLSL_FILE_OUT_PATH}.dksh
+            COMMAND ${POWERSHELL_TOOL} -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_SOURCE_DIR}/toolchains/engine_shader_to_dksh.ps1 -Spv ${HLSL_FILE_OUT_PATH}.spv -Out ${HLSL_FILE_OUT_PATH}.dksh -Stage ${IS_VERTEX_SHADER} -SpirvCross ${SPIRV_CROSS_TOOL} -Uam ${UAM_TOOL}
+            DEPENDS ${HLSL_FILE_OUT_PATH}.spv ${CMAKE_SOURCE_DIR}/toolchains/engine_shader_to_dksh.ps1
+        )
+        BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${HLSL_FILE_OUT_PATH}.dksh" DEST_FILE "${HLSL_FILE_OUT_PATH}.dksh" ARRAY_NAME "g_${HLSL_NAME}_dksh")
+        set_property(GLOBAL APPEND PROPERTY MARATHON_RECOMP_SHADER_HEADERS "gpu/shader/hlsl/${FILE_PATH}.hlsl.dksh.h")
+        return()
     endif()
     add_custom_command(
         OUTPUT ${HLSL_FILE_OUT_PATH}.spirv.h
@@ -608,6 +700,9 @@ if (APPLE)
     BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/game_icon_mac.png" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/game_icon_mac.png" ARRAY_NAME "g_game_icon")
 else()
     BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/game_icon.bmp" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/game_icon.bmp" ARRAY_NAME "g_game_icon")
+    if (NINTENDO_SWITCH) # boot screen (os/switch/boot_screen_switch.cpp)
+        BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/game_icon_256.bmp" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/game_icon_256.bmp" ARRAY_NAME "g_game_icon_256")
+    endif()
 endif()
 
 ## Audio ##

@@ -552,7 +552,7 @@ SDL_WindowFlags GameWindow::GetWindowFlags()
     if (Config::Fullscreen)
         flags |= SDL_WINDOW_FULLSCREEN;
 
-#ifdef PLUME_SDL_VULKAN_ENABLED
+#if defined(PLUME_SDL_VULKAN_ENABLED) && !defined(__SWITCH__)
     flags |= SDL_WINDOW_VULKAN;
 #endif
 

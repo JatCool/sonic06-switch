@@ -1454,9 +1454,13 @@ static void ReplaceTextVariables(const Sonicteam::TextEntity* in_pTextEntity)
     if (!in_pTextEntity || !in_pTextEntity->m_VariableVertexCount)
         return;
 
-    const auto& pftModifier = Config::GetPreferredControllerIcons() == EControllerIcons::PlayStation
+    const auto icons = Config::GetPreferredControllerIcons();
+
+    const auto& pftModifier = icons == EControllerIcons::PlayStation
         ? g_buttonCropsPS3
-        : g_buttonCropsXenon;
+        : icons == EControllerIcons::Nintendo
+            ? g_buttonCropsNintendo
+            : g_buttonCropsXenon;
 
     const auto variables = Sonicteam::TextCard::MapVariables(in_pTextEntity->m_pVariables);
     const auto relativeVariableCount = in_pTextEntity->GetRelativeVariableCount(in_pTextEntity->m_PageIndex);

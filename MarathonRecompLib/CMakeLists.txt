@@ -6,6 +6,9 @@ add_compile_options(
 
 if (WIN32)
     add_compile_options(/fp:strict)
+elseif (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # GCC (devkitA64) has no -ffp-model; these are the parts of "strict" the guest FPU emulation relies on.
+    add_compile_options(-ffp-contract=off -frounding-math)
 else()
     add_compile_options(-ffp-model=strict)
 endif()
@@ -25,6 +28,13 @@ set(XENON_RECOMP_OUT_CONFIG "${XENON_RECOMP_OUT_CONFIG_DIR}/Marathon.toml")
 file(RELATIVE_PATH XENON_RECOMP_IN_SWITCH_TABLE_REL "${XENON_RECOMP_OUT_CONFIG_DIR}" "${XENON_RECOMP_IN_SWITCH_TABLE}")
 file(RELATIVE_PATH XENON_RECOMP_IN_XEX_REL "${XENON_RECOMP_OUT_CONFIG_DIR}" "${XENON_RECOMP_IN_XEX}")
 file(RELATIVE_PATH XENON_RECOMP_OUT_DIR_REL "${XENON_RECOMP_OUT_CONFIG_DIR}" "${XENON_RECOMP_OUT_DIR}")
+
+# Registers as C++ locals instead of context memory: needed for the Switch CPU, not tested on the other platforms.
+if (NINTENDO_SWITCH)
+    set(XENON_RECOMP_OPTIMIZE true)
+else()
+    set(XENON_RECOMP_OPTIMIZE false)
+endif()
 
 configure_file("${XENON_RECOMP_IN_CONFIG}" "${XENON_RECOMP_OUT_CONFIG}")
 
@@ -82,7 +92,9 @@ add_custom_command(
 set(XENOS_RECOMP_ROOT "${MARATHON_RECOMP_TOOLS_ROOT}/XenosRecomp/XenosRecomp")
 set(XENOS_RECOMP_INCLUDE "${XENOS_RECOMP_ROOT}/shader_common.h")
 
-target_compile_definitions(XenosRecomp PRIVATE MARATHON_RECOMP)
+if (NOT NINTENDO_SWITCH) # Switch imports a prebuilt XenosRecomp (toolchains/host_tools sets this).
+    target_compile_definitions(XenosRecomp PRIVATE MARATHON_RECOMP)
+endif()
 
 add_custom_command(
     OUTPUT 
@@ -109,6 +121,50 @@ add_custom_command(
         "${XENOS_RECOMP_IN_HEADER}"
 )
 
+
+if (NINTENDO_SWITCH)
+    # deko3d shaders: the same extracted shaders recompiled as the DEKO3D "cbuffer variant" (shader_common_deko.h),
+    # SPIR-V -> spirv-cross -> text post-pass -> uam (toolchains/spirv_to_dksh.ps1), packed into dksh_cache.cpp.
+    set(DKSH_SPIRV_CROSS "${MARATHON_RECOMP_THIRDPARTY_ROOT}/vcpkg/installed/x64-windows-static/tools/spirv-cross/spirv-cross.exe" CACHE FILEPATH "spirv-cross used by the DKSH shader build.")
+    set(DKSH_UAM "${DEVKITPRO}/tools/bin/uam.exe" CACHE FILEPATH "uam (deko3d shader compiler) used by the DKSH shader build.")
+    find_program(HOST_TOOL_dksh_pack NAMES dksh_pack PATHS "${MARATHON_RECOMP_HOST_TOOLS_DIR}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+    find_program(DKSH_POWERSHELL NAMES powershell pwsh NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+
+    set(DKSH_WORK_DIR "${CMAKE_CURRENT_BINARY_DIR}/dksh")
+    set(DKSH_OUT_FILE "${XENOS_RECOMP_OUT_DIR}/dksh_cache.cpp")
+    set(DKSH_OUT_HEADER "${XENOS_RECOMP_OUT_DIR}/dksh_cache.h")
+    set(DKSH_SCRIPT "${CMAKE_SOURCE_DIR}/toolchains/spirv_to_dksh.ps1")
+
+    add_custom_command(
+        OUTPUT
+            "${DKSH_OUT_FILE}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${DKSH_WORK_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${DKSH_WORK_DIR}/spv" "${DKSH_WORK_DIR}/dksh"
+        COMMAND $<TARGET_FILE:XenosRecomp> "${XENOS_RECOMP_IN_DIR}" "${DKSH_WORK_DIR}/shader_cache_deko.cpp" "${CMAKE_SOURCE_DIR}/toolchains/shader_common_deko.h"
+        COMMAND "${HOST_TOOL_dksh_pack}" extract "${DKSH_WORK_DIR}/shader_cache_deko.cpp" "${DKSH_WORK_DIR}/spv"
+        COMMAND "${DKSH_POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "${DKSH_SCRIPT}"
+            -InDir "${DKSH_WORK_DIR}/spv" -OutDir "${DKSH_WORK_DIR}/dksh" -SpirvCross "${DKSH_SPIRV_CROSS}" -Uam "${DKSH_UAM}"
+        COMMAND "${HOST_TOOL_dksh_pack}" pack "${DKSH_WORK_DIR}/dksh" "${DKSH_OUT_FILE}"
+        DEPENDS
+            XenosRecomp
+            "${XENOS_RECOMP_IN_DIR}"
+            "${CMAKE_SOURCE_DIR}/toolchains/shader_common_deko.h"
+            "${XENOS_RECOMP_INCLUDE}"
+            "${DKSH_SCRIPT}"
+            "${DKSH_OUT_HEADER}"
+        USES_TERMINAL
+    )
+
+    add_custom_command(
+        OUTPUT
+            "${DKSH_OUT_HEADER}"
+        COMMAND
+            ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/shader/dksh_cache.h" "${DKSH_OUT_HEADER}"
+        DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/shader/dksh_cache.h"
+    )
+endif()
+
 add_library(MarathonRecompLib
     ${MARATHON_RECOMP_PPC_RECOMPILED_SOURCES}
     "${XENOS_RECOMP_OUT_HEADER}"
@@ -118,3 +174,7 @@ add_library(MarathonRecompLib
 target_include_directories(MarathonRecompLib PUBLIC ${GENERATED_OUT_DIR})
 target_include_directories(MarathonRecompLib PRIVATE "${MARATHON_RECOMP_TOOLS_ROOT}/XenonRecomp/thirdparty/simde")
 target_precompile_headers(MarathonRecompLib PUBLIC "${XENON_RECOMP_OUT_DIR}/ppc_recomp_shared.h")
+
+if (NINTENDO_SWITCH)
+    target_sources(MarathonRecompLib PRIVATE "${DKSH_OUT_HEADER}" "${DKSH_OUT_FILE}")
+endif()

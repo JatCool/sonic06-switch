@@ -74,6 +74,11 @@ struct Memory
         PPC_LOOKUP_FUNC(base, guest) = host;
     }
 
+#ifdef __SWITCH__
+    // Backs the guest page under a faulting host address (the whole guest space reads as zero, as on PC).
+    bool HandleHostFault(uint64_t hostAddress);
+#endif
+
 private:
     Mutex physicalMutex;
     O1HeapInstance* physicalHeap;
@@ -83,6 +88,15 @@ private:
     uint32_t committedPageCount{};
     Mutex virtualMutex;
     std::map<uint32_t, uint32_t> reservations;
+
+#ifdef __SWITCH__
+    // One bit per 2 MB chunk of the guest space that is backed by memory on the host (SWITCH_CHUNK_SIZE).
+    std::bitset<PPC_MEMORY_SIZE / 0x200000> hostMapped;
+
+    // Backs [begin, end) on the host (unmapping is a no-op), skipping chunks already backed.
+    template <bool Map>
+    bool UpdateHostPages(uint64_t begin, uint64_t end);
+#endif
 
     template <bool Commit>
     void UpdatePages(uint32_t begin, uint32_t end, bool zero = false);

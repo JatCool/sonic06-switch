@@ -5,6 +5,7 @@ namespace HID
     enum class PeripheralVendor
     {
         Xbox,
-        PlayStation
+        PlayStation,
+        Nintendo
     };
 }

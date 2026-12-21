@@ -52,6 +52,9 @@ inline std::filesystem::path GetGamePath()
     }
     std::filesystem::path gamePath = dataPath / USER_DIRECTORY;
     return gamePath;
+#elif defined(__SWITCH__)
+    // The game is installed on PC and copied next to the .nro.
+    return g_executableRoot;
 #else
     return GAME_INSTALL_DIRECTORY;
 #endif

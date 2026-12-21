@@ -54,6 +54,8 @@ std::filesystem::path BuildUserPath()
         else
             userPath = homePath / ("." USER_DIRECTORY);
     }
+#elif defined(__SWITCH__)
+    userPath = g_executableRoot;
 #else
     static_assert(false, "GetUserPath() not implemented for this platform.");
 #endif

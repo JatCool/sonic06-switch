@@ -31,7 +31,8 @@ CONFIG_DEFINE_ENUM_TEMPLATE(EControllerIcons)
 {
     { "Auto",        EControllerIcons::Auto },
     { "Xbox",        EControllerIcons::Xbox },
-    { "PlayStation", EControllerIcons::PlayStation }
+    { "PlayStation", EControllerIcons::PlayStation },
+    { "Nintendo",    EControllerIcons::Nintendo }
 };
 CONFIG_DEFINE_ENUM_TEMPLATE(ELightDash)
 {
@@ -931,6 +932,9 @@ EControllerIcons Config::GetPreferredControllerIcons(uint32_t in_userId)
     {
         if (pMutator->GetVendor() == HID::PeripheralVendor::PlayStation)
             return lastIcons = EControllerIcons::PlayStation;
+
+        if (pMutator->GetVendor() == HID::PeripheralVendor::Nintendo)
+            return lastIcons = EControllerIcons::Nintendo;
     }
 
     return lastIcons = EControllerIcons::Xbox;

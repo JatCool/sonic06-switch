@@ -6,6 +6,7 @@
 #include <kernel/function.h>
 #include <os/logger.h>
 #include "ppc_context.h"
+#include <utils/atomic_wait.h>
 
 constexpr size_t PCR_SIZE = 0xAB0;
 constexpr size_t TLS_SIZE = 0x100;
@@ -54,7 +55,7 @@ static std::string GetGuestThreadName(const GuestThreadParams& params)
 static void GuestThreadFunc(void* data)
 {
     auto* hThread = static_cast<GuestThreadHandle*>(data);
-    hThread->suspended.wait(true);
+    ATOMIC_WAIT(hThread->suspended, true);
     GuestThread::Start(hThread->params);
     // HACK(1)
     hThread->isFinished = true;

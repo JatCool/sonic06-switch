@@ -42,7 +42,12 @@ static std::array<std::string_view, 3> g_D3D12RequiredModules =
 const size_t XMAIOBegin = 0x7FEA0000;
 const size_t XMAIOEnd = XMAIOBegin + 0x0000FFFF;
 
+#ifdef __SWITCH__
+// First of all globals: other static constructors may already touch guest memory.
+__attribute__((init_priority(101))) Memory g_memory;
+#else
 Memory g_memory;
+#endif
 XDBFWrapper g_xdbfWrapper;
 std::unordered_map<uint16_t, GuestTexture*> g_xdbfTextureCache;
 
@@ -267,6 +272,7 @@ int main(int argc, char *argv[])
     {
         if (!Video::CreateHostDevice(sdlVideoDriver, graphicsApiRetry))
         {
+            LOGN_ERROR("Video::CreateHostDevice failed");
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GameWindow::GetTitle(), Localise("Video_BackendError").c_str(), GameWindow::s_pWindow);
             std::_Exit(1);
         }
@@ -287,6 +293,7 @@ int main(int argc, char *argv[])
     {
         if (!Video::CreateHostDevice(sdlVideoDriver, graphicsApiRetry))
         {
+            LOGN_ERROR("Video::CreateHostDevice failed");
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GameWindow::GetTitle(), Localise("Video_BackendError").c_str(), GameWindow::s_pWindow);
             std::_Exit(1);
         }

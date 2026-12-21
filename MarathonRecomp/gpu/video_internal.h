@@ -26,6 +26,12 @@ extern Backend g_backend;
         "shaderMain", \
         (g_backend == Backend::VULKAN) ? RenderShaderFormat::SPIRV : RenderShaderFormat::METAL)
 
+#elif defined(__SWITCH__)
+
+// deko3d: engine shaders are pre-converted to wrapped DKSH (toolchains/engine_shader_to_dksh.ps1); the format argument is ignored.
+#define CREATE_SHADER(NAME) \
+    Video::GetRenderDevice()->createShader(g_##NAME##_dksh, sizeof(g_##NAME##_dksh), "shaderMain", RenderShaderFormat::SPIRV)
+
 #else
 
 #define CREATE_SHADER(NAME) \

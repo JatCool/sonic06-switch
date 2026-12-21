@@ -43,7 +43,7 @@ namespace Sonicteam::SoX::Audio
         {
             auto cue = guest_stack_var<SoX::RefSharedPointer<Cue>>();
 
-            GuestToHostFunction<void*>(m_pVftable->fpCreateCue, cue.get(), this, in_rSound.ID);
+            GuestToHostFunction<void*>(m_pVftable->fpCreateCue, cue.get(), this, in_rSound.ID());
 
             return *cue;
         }

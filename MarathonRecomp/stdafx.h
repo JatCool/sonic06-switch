@@ -12,6 +12,8 @@ using Microsoft::WRL::ComPtr;
 #elif defined(__linux__) || defined(__APPLE__)
 #include <unistd.h>
 #include <pwd.h>
+#elif defined(__SWITCH__)
+#include <unistd.h>
 #endif
 
 #ifdef MARATHON_RECOMP_D3D12
@@ -35,7 +37,13 @@ using Microsoft::WRL::ComPtr;
 #include <toml++/toml.hpp>
 #include <zstd.h>
 #include <stb_image.h>
+#if defined(__SWITCH__) && !defined(__unix__)
+#define __unix__ 1 // pick moodycamel's POSIX semaphore; newlib's libsysbase implements sem_*
 #include <blockingconcurrentqueue.h>
+#undef __unix__
+#else
+#include <blockingconcurrentqueue.h>
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3_mixer/SDL_mixer.h>
 #include <imgui.h>

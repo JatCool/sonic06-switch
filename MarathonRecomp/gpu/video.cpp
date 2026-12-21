@@ -1,4 +1,7 @@
 #include "video.h"
+#ifdef __SWITCH__
+#include "plume_deko3d.h"
+#endif
 
 #include "guest_convert.h"
 #include "guest_device.h"
@@ -49,6 +52,7 @@
 #define MARATHON_RECOMP
 #include "../../tools/XenosRecomp/XenosRecomp/shader_common.h"
 #include "gpu/shader/shaders.h"
+#include <utils/atomic_wait.h>
 
 #ifdef _WIN32
 extern "C"
@@ -66,7 +70,12 @@ namespace plume
 #ifdef MARATHON_RECOMP_METAL
 extern std::unique_ptr<RenderInterface> CreateMetalInterface();
 #endif
+#ifdef __SWITCH__
+    // deko3d stands in for Vulkan: it takes the same SPIR-V path (see gpu/plume_deko3d.h).
+    inline std::unique_ptr<RenderInterface> CreateVulkanInterface() { return CreateDeko3DInterface(); }
+#else
     extern std::unique_ptr<RenderInterface> CreateVulkanInterface();
+#endif
 }
 
 using namespace plume;
@@ -219,6 +228,11 @@ static Profiler g_presentProfiler;
 static Profiler g_frameFenceProfiler;
 static Profiler g_presentWaitProfiler;
 static Profiler g_swapChainAcquireProfiler;
+
+#ifdef __SWITCH__
+// Per-frame sums for the perf line in plume_deko3d.cpp (microseconds): who limits the frame, without the profiler.
+std::atomic<uint64_t> g_switchCpuFrameUs, g_switchRenderWaitUs, g_switchMainGuestWaitUs;
+#endif
 
 static bool g_profilerVisible;
 static bool g_profilerWasToggled;
@@ -382,7 +396,6 @@ struct UploadAllocator
 static UploadAllocator g_uploadAllocators[NUM_FRAMES];
 
 static std::vector<GuestResource*> g_tempResources[NUM_FRAMES];
-static std::vector<std::unique_ptr<RenderBuffer>> g_tempBuffers[NUM_FRAMES];
 
 template<D3DXBPRIMITIVETYPE PrimitiveType>
 struct PrimitiveIndexData
@@ -501,6 +514,8 @@ static void ClearSliceRedirect(GuestSurface* surface)
 
 static void DestructTempResources()
 {
+    g_textureDescriptorAllocator.advanceFrame();
+
     for (auto resource : g_tempResources[g_frame])
     {
         switch (resource->type)
@@ -607,7 +622,6 @@ static void DestructTempResources()
     }
 
     g_tempResources[g_frame].clear();
-    g_tempBuffers[g_frame].clear();
 }
 
 static std::atomic<bool> g_readyForCommands{};
@@ -615,7 +629,7 @@ static std::atomic<bool> g_readyForCommands{};
 void App_AcquireD3DThread()
 {
     // Guard against thread ownership changes when between command lists.
-    g_readyForCommands.wait(false);
+    ATOMIC_WAIT(g_readyForCommands, false);
 }
 
 static ankerl::unordered_dense::map<RenderTexture*, RenderTextureLayout> g_barrierMap;
@@ -664,7 +678,7 @@ static void FlushBarriers()
     }
 }
 
-moodycamel::BlockingConcurrentQueue<RenderCommand> g_renderQueue;
+moodycamel::BlockingConcurrentQueue<RenderCommand, RenderQueueTraits> g_renderQueue;
 
 static void SetAlphaTestMode(bool enable)
 {
@@ -882,6 +896,10 @@ static void ProcRenderCommand(const RenderCommands::SetRenderState& args)
     {
         // HACK: Only check for clip pane 0
         SetDirtyValue(g_dirtyStates.sharedConstants, g_sharedConstants.clipPlaneEnabled, (value & 1) == 1);
+#ifdef __SWITCH__
+        extern bool g_switchClipPlaneEnabled; // gpu/plume_deko3d.cpp
+        g_switchClipPlaneEnabled = g_sharedConstants.clipPlaneEnabled;
+#endif
     }
     }
 }
@@ -1108,7 +1126,7 @@ static void BeginCommandList()
     commandList->setGraphicsDescriptorSet(g_conditionalSurveyDescriptorSet.get(), 4);
 
     g_readyForCommands = true;
-    g_readyForCommands.notify_one();
+    ATOMIC_NOTIFY_ONE(g_readyForCommands);
 }
 
 template<typename T>
@@ -1360,7 +1378,12 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver, bool graphicsApiRetry)
         switch (g_backend) {
         case Backend::VULKAN:
             // Defaulting to 3 is fine if presentWait as supported, as the maximum frame latency allowed is only 1.
+#ifdef __SWITCH__
+            // Two images with vsync round every late frame up to the next refresh (34 ms -> 50 ms).
+            bufferCount = 3;
+#else
             bufferCount = g_device->getCapabilities().presentWait ? 3 : 2;
+#endif
             break;
         case Backend::D3D12:
             // Defaulting to 3 is fine on D3D12 thanks to flip discard model.
@@ -1935,6 +1958,33 @@ static void DrawFPS()
     drawList->AddText(g_pFntRodin, fontSize, textPos, IM_COL32_WHITE, fmt.c_str());
 }
 
+#ifdef __SWITCH__
+extern std::atomic<int> g_switchProfileStatus; // gpu/plume_deko3d.cpp
+extern std::atomic<bool> g_switchDiagActive; // same file
+
+// Shows that ZL+ZR+L+R was recognized and when the recording is over.
+static void DrawProfileStatus()
+{
+    // temporary: a series of diagnostic frames is being saved
+    if (g_switchDiagActive)
+        ImGui::GetForegroundDrawList()->AddText(g_pFntRodin, Scale(14), { Scale(600), Scale(14) }, IM_COL32(255, 255, 0, 255), "CAPTURE");
+
+    const int status = g_switchProfileStatus;
+    if (status == 0)
+        return;
+
+    auto drawList = ImGui::GetForegroundDrawList();
+    auto text = status > 0 ? fmt::format("REC  profiling... {} s", status) : std::string("Profile saved");
+    auto fontSize = Scale(16);
+    auto textSize = g_pFntRodin->CalcTextSizeA(fontSize, FLT_MAX, 0, text.c_str());
+    ImVec2 min = { Scale(40), Scale(50) };
+    ImVec2 max = { min.x + textSize.x + Scale(16), min.y + textSize.y + Scale(10) };
+
+    drawList->AddRectFilled(min, max, status > 0 ? IM_COL32(180, 0, 0, 220) : IM_COL32(0, 130, 0, 220));
+    drawList->AddText(g_pFntRodin, fontSize, { min.x + Scale(8), min.y + Scale(5) }, IM_COL32_WHITE, text.c_str());
+}
+#endif
+
 static std::vector<std::function<void()>> g_imguiDrawQueue{};
 
 void Video::EnqueueImGuiDraw(const std::function<void()>& in_rEvent)
@@ -2012,6 +2062,9 @@ static void DrawImGui()
 
     DrawFPS();
     DrawProfiler();
+#ifdef __SWITCH__
+    DrawProfileStatus();
+#endif
     ImGui::Render();
 
     auto drawData = ImGui::GetDrawData();
@@ -2419,8 +2472,14 @@ void Video::Present()
 
     g_renderQueue.enqueue(RenderCommands::ExecuteCommandList{});
 
-    g_executedCommandList.wait(false);
+#ifdef __SWITCH__
+    auto renderWaitStart = std::chrono::steady_clock::now();
+#endif
+    ATOMIC_WAIT(g_executedCommandList, false);
     g_executedCommandList = false;
+#ifdef __SWITCH__
+    g_switchRenderWaitUs += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - renderWaitStart).count();
+#endif
 
     // Exclude GPU waits from CPU frame time
     g_cpuFrameProfiler.Pause();
@@ -2477,13 +2536,19 @@ void Video::Present()
 
         if (now < s_next)
         {
+#ifdef __SWITCH__
+            // The system sleep is precise here; spinning kept the busiest core loaded for 2-3 ms of every frame.
+            std::this_thread::sleep_for(s_next - now);
+#else
             std::this_thread::sleep_for(std::chrono::floor<std::chrono::milliseconds>(s_next - now - 2ms));
 
             while ((now = std::chrono::steady_clock::now()) < s_next)
                 std::this_thread::yield();
+#endif
         }
-        else
+        else if (now - s_next > 1000000000ns / Config::FPS)
         {
+            // More than a frame behind: start over. A smaller delay is made up by the next frames.
             s_next = now;
         }
 
@@ -2502,6 +2567,9 @@ void Video::BeginCpuFrame()
 void Video::EndCpuFrame()
 {
     g_cpuFrameProfiler.End();
+#ifdef __SWITCH__
+    g_switchCpuFrameUs += uint64_t(g_cpuFrameProfiler.value.load() * 1000.0);
+#endif
 }
 
 const std::map<std::string, BufferInfo> g_bufferInfo
@@ -2887,7 +2955,14 @@ static void SetRootDescriptor(const UploadAllocation& allocation, size_t index)
 {
     auto& commandList = g_commandLists[g_frame];
 
-    if (g_backend != Backend::D3D12)
+#ifdef __SWITCH__
+    // deko3d binds constants as UBOs by address (its shaders use the cbuffer variant), like D3D12 root CBVs.
+    constexpr bool useRootDescriptor = true;
+#else
+    const bool useRootDescriptor = g_backend == Backend::D3D12;
+#endif
+
+    if (!useRootDescriptor)
         commandList->setGraphicsPushConstants(0, &allocation.deviceAddress, 8 * index, 8);
     else
         commandList->setGraphicsRootDescriptor(allocation.buffer->at(allocation.offset), index);
@@ -2981,7 +3056,7 @@ static void ProcRenderCommand(const RenderCommands::ExecuteCommandList& cmd)
     g_commandListStates[g_frame] = true;
 
     g_executedCommandList = true;
-    g_executedCommandList.notify_one();
+    ATOMIC_NOTIFY_ONE(g_executedCommandList);
 }
 
 static void ProcRenderCommand(const RenderCommands::BeginCommandList& cmd)
@@ -3789,8 +3864,21 @@ static void ProcRenderCommand(const RenderCommands::AddPipeline& args)
 static constexpr int32_t COMMON_DEPTH_BIAS_VALUE = static_cast<int32_t>((1 << 24) * 0.002f);
 static constexpr float COMMON_SLOPE_SCALED_DEPTH_BIAS_VALUE = 1.0f;
 
-static void FlushRenderStateForRenderThread()
+// Returns false when the draw has to be skipped.
+static bool FlushRenderStateForRenderThread()
 {
+    // While a level loads the game can draw with no vertex declaration or vertex shader set (crash in run19, run34);
+    // the pipeline cannot be built without them. Dirty states stay set, so the next draw flushes them.
+    if (g_pipelineState.vertexDeclaration == nullptr || g_pipelineState.vertexShader == nullptr)
+        return false;
+
+#ifdef __SWITCH__
+    // shortcut: test whether the occlusion survey's atomic writes (lens flare) are the GPU fault on Wave Ocean (~0:37).
+    // Skipped surveys and conditional rendering off (below): the lens flare always draws.
+    if (g_pipelineState.enableConditionalSurvey)
+        return false;
+#endif
+
     auto renderTarget = g_pipelineState.colorWriteEnable ? g_renderTarget : nullptr;
     auto depthStencil = g_pipelineState.zEnable || g_pipelineState.stencilEnable ? g_depthStencil : nullptr;
 
@@ -3908,6 +3996,7 @@ static void FlushRenderStateForRenderThread()
         commandList->setIndexBuffer(&g_indexBufferView);
 
     g_dirtyStates = DirtyStates(false);
+    return true;
 }
 
 static void SetPrimitiveType(uint32_t primitiveType)
@@ -3919,7 +4008,8 @@ static void ProcRenderCommand(const RenderCommands::DrawPrimitive& args)
 {
     SetPrimitiveType(args.primitiveType);
 
-    FlushRenderStateForRenderThread();
+    if (!FlushRenderStateForRenderThread())
+        return;
 
     auto& commandList = g_commandLists[g_frame];
     commandList->drawInstanced(args.primitiveCount, 1, args.startVertex, 0);
@@ -3928,7 +4018,8 @@ static void ProcRenderCommand(const RenderCommands::DrawPrimitive& args)
 static void ProcRenderCommand(const RenderCommands::DrawIndexedPrimitive& args)
 {
     SetPrimitiveType(args.primitiveType);
-    FlushRenderStateForRenderThread();
+    if (!FlushRenderStateForRenderThread())
+        return;
 
     g_commandLists[g_frame]->drawIndexedInstanced(args.primCount, 1, args.startIndex, args.baseVertexIndex, 0);
 }
@@ -3953,7 +4044,8 @@ static void ProcRenderCommand(const RenderCommands::DrawPrimitiveUP& args)
     else if (!g_capabilities.triangleFan && args.primitiveType == D3DXBPT_TRIANGLEFAN)
         indexCount = g_triangleFanIndexData.prepare(args.primitiveCount);
 
-    FlushRenderStateForRenderThread();
+    if (!FlushRenderStateForRenderThread())
+        return;
 
     if (indexCount != 0)
         g_commandLists[g_frame]->drawIndexedInstanced(indexCount, 1, 0, 0, 0);
@@ -4023,16 +4115,13 @@ static void ProcRenderCommand(const RenderCommands::SetConditionalSurvey& args)
     if (args.enabled)
     {
         // Clear previous survey result first.
-        auto uploadBuffer = g_device->createBuffer(RenderBufferDesc::UploadBuffer(sizeof(uint32_t)));
-        memset(uploadBuffer->map(), 0, sizeof(uint32_t));
-        uploadBuffer->unmap();
+        static constexpr uint32_t Zero = 0;
+        auto allocation = g_uploadAllocators[g_frame].allocate<false>(&Zero, sizeof(Zero), 0x10);
 
         auto& commandList = g_commandLists[g_frame];
         commandList->barriers(RenderBarrierStage::COPY, RenderBufferBarrier(g_conditionalSurveyBuffer.get(), RenderBufferAccess::WRITE));
-        commandList->copyBufferRegion(g_conditionalSurveyBuffer->at(args.index * sizeof(uint32_t)), uploadBuffer->at(0), sizeof(uint32_t));
+        commandList->copyBufferRegion(g_conditionalSurveyBuffer->at(args.index * sizeof(uint32_t)), allocation.buffer->at(allocation.offset), sizeof(uint32_t));
         commandList->barriers(RenderBarrierStage::GRAPHICS, RenderBufferBarrier(g_conditionalSurveyBuffer.get(), RenderBufferAccess::READ | RenderBufferAccess::WRITE));
-
-        g_tempBuffers[g_frame].emplace_back(std::move(uploadBuffer));
     }
 
     SetDirtyValue(g_dirtyStates.pipelineState, g_pipelineState.enableConditionalSurvey, args.enabled);
@@ -4042,7 +4131,11 @@ static void ProcRenderCommand(const RenderCommands::SetConditionalSurvey& args)
 static void ProcRenderCommand(const RenderCommands::SetConditionalRendering& args)
 {
     uint32_t specConstants = g_pipelineState.specConstants;
+#ifdef __SWITCH__
+    if (false) // see the survey test in FlushRenderStateForRenderThread
+#else
     if (args.enabled)
+#endif
         specConstants |= SPEC_CONSTANT_CONDITIONAL_RENDERING;
     else
         specConstants &= ~SPEC_CONSTANT_CONDITIONAL_RENDERING;

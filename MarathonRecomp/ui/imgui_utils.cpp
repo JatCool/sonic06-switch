@@ -1252,9 +1252,13 @@ ImGuiTextInterpData GetHidInterpTextData()
     auto buttonTextureWidth = uint16_t(256);
     auto buttonTextureHeight = uint16_t(128);
 
-    auto buttonCrops = Config::GetPreferredControllerIcons() == EControllerIcons::PlayStation
+    const auto icons = Config::GetPreferredControllerIcons();
+
+    auto buttonCrops = icons == EControllerIcons::PlayStation
         ? &g_buttonCropsPS3
-        : &g_buttonCropsXenon;
+        : icons == EControllerIcons::Nintendo
+            ? &g_buttonCropsNintendo
+            : &g_buttonCropsXenon;
 
     if (!AppMarathonRecomp::GetInstance())
     {
@@ -1312,6 +1316,22 @@ const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsPS3 =
     { HashStr("button_rt"),    { 0, 84, 48, 28 } },
     { HashStr("button_start"), { 140, 84, 28, 28 } },
     { HashStr("button_back"),  { 112, 84, 28, 28 } }
+};
+
+// shortcut: reuses the Xbox glyphs with A/B and X/Y swapped (game button names are Xbox-layout, so the
+// bottom face button shows "B" on Nintendo). Needs real Nintendo glyphs (B/A/Y/X, L/R/ZL/ZR, +/-) in controller.dds.
+const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsNintendo =
+{
+    { HashStr("button_a"),     { 28, 0, 28, 28 } },
+    { HashStr("button_b"),     { 0, 0, 28, 28 } },
+    { HashStr("button_x"),     { 84, 0, 28, 28 } },
+    { HashStr("button_y"),     { 56, 0, 28, 28 } },
+    { HashStr("button_lb"),    { 112, 0, 53, 28 } },
+    { HashStr("button_rb"),    { 168, 0, 53, 28 } },
+    { HashStr("button_lt"),    { 56, 29, 55, 28 } },
+    { HashStr("button_rt"),    { 0, 29, 55, 28 } },
+    { HashStr("button_start"), { 112, 28, 28, 28 } },
+    { HashStr("button_back"),  { 140, 28, 28, 28 } }
 };
 
 const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsMouse =

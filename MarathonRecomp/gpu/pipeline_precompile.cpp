@@ -14,6 +14,7 @@
 #include <user/config.h>
 #include <utils/host_thread.h>
 #include <xxHashMap.h>
+#include <utils/atomic_wait.h>
 
 #if defined(ASYNC_PSO_DEBUG) || defined(PSO_CACHING)
 #include <user/paths.h>
@@ -62,7 +63,7 @@ public:
             SDL_PumpEvents();
             SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
 
-            g_compilingPipelineTaskCount.wait(value);
+            ATOMIC_WAIT(g_compilingPipelineTaskCount, value);
         }
     }
 }
@@ -82,7 +83,7 @@ static void EnqueuePipelineTask(PipelineTaskType type)
     }
 
     if ((++g_pendingPipelineTaskCount) == 1)
-        g_pendingPipelineTaskCount.notify_one();
+        ATOMIC_NOTIFY_ONE(g_pendingPipelineTaskCount);
 }
 
 static const PipelineState g_pipelineStateCache[] =
@@ -117,7 +118,7 @@ struct PipelineTaskToken
         if (type != PipelineTaskType::Null)
         {
             if ((--g_compilingPipelineTaskCount) == 0)
-                g_compilingPipelineTaskCount.notify_one();
+                ATOMIC_NOTIFY_ONE(g_compilingPipelineTaskCount);
         }
     }
 };
@@ -275,7 +276,7 @@ static void PipelineTaskConsumerThread()
         // Wait for tasks to arrive.
         uint32_t pendingPipelineTaskCount;
         while ((pendingPipelineTaskCount = g_pendingPipelineTaskCount.load()) == 0)
-            g_pendingPipelineTaskCount.wait(pendingPipelineTaskCount);
+            ATOMIC_WAIT(g_pendingPipelineTaskCount, pendingPipelineTaskCount);
 
         if (ctx == nullptr)
             ctx = std::make_unique<GuestThreadContext>(0);

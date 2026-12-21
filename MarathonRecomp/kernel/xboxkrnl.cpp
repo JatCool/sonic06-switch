@@ -8,6 +8,7 @@
 #include <memory.h>
 #include <os/logger.h>
 #include <user/config.h>
+#include <utils/atomic_wait.h>
 
 std::unordered_map<uint32_t, uint32_t> g_handleDuplicates{};
 
@@ -46,17 +47,17 @@ struct Event final : KernelObject, HostObject<XKEVENT>
         {
             if (manualReset)
             {
-                signaled.wait(false);
+                ATOMIC_WAIT(signaled, false);
             }
             else
             {
                 while (true)
                 {
                     bool expected = true;
-                    if (signaled.compare_exchange_weak(expected, false))
+                    if (signaled.compare_exchange_strong(expected, false))
                         break;
 
-                    signaled.wait(expected);
+                    ATOMIC_WAIT(signaled, expected);
                 }
             }
         }
@@ -73,9 +74,9 @@ struct Event final : KernelObject, HostObject<XKEVENT>
         signaled = true;
 
         if (manualReset)
-            signaled.notify_all();
+            ATOMIC_NOTIFY_ALL(signaled);
         else
-            signaled.notify_one();
+            ATOMIC_NOTIFY_ONE(signaled);
 
         return TRUE;
     }
@@ -111,7 +112,7 @@ struct Semaphore final : KernelObject, HostObject<XKSEMAPHORE>
             uint32_t currentCount = count.load();
             if (currentCount != 0)
             {
-                if (count.compare_exchange_weak(currentCount, currentCount - 1))
+                if (count.compare_exchange_strong(currentCount, currentCount - 1))
                     return STATUS_SUCCESS;
             }
 
@@ -130,7 +131,7 @@ struct Semaphore final : KernelObject, HostObject<XKSEMAPHORE>
                 }
                 else
                 {
-                    count.wait(0);
+                    ATOMIC_WAIT(count, 0);
                 }
             }
 
@@ -151,7 +152,7 @@ struct Semaphore final : KernelObject, HostObject<XKSEMAPHORE>
         assert(count + releaseCount <= maximumCount);
 
         count += releaseCount;
-        count.notify_all();
+        ATOMIC_NOTIFY_ALL(count);
     }
 };
 
@@ -199,7 +200,7 @@ uint32_t KeWaitForMultipleObjects(uint32_t Count, xpointer<XDISPATCHER_HEADER>* 
                 }
             }
 
-            g_keSetEventGeneration.wait(generation);
+            ATOMIC_WAIT(g_keSetEventGeneration, generation);
         }
     }
 
@@ -211,7 +212,7 @@ uint32_t KeResumeThread(GuestThreadHandle* object)
     assert(object != GetKernelObject(CURRENT_THREAD_HANDLE));
 
     object->suspended = false;
-    object->suspended.notify_all();
+    ATOMIC_NOTIFY_ALL(object->suspended);
     return 0;
 }
 
@@ -248,7 +249,7 @@ bool RtlTryEnterCriticalSection(XRTL_CRITICAL_SECTION* cs)
 
     be<uint32_t> previousOwner = 0;
 
-    if (owningThread.compare_exchange_weak(previousOwner, thisThread) || previousOwner == thisThread)
+    if (owningThread.compare_exchange_strong(previousOwner, thisThread) || previousOwner == thisThread)
     {
         cs->RecursionCount = cs->RecursionCount.get() + 1;
         return true;
@@ -366,7 +367,7 @@ uint32_t NtResumeThread(GuestThreadHandle* hThread, uint32_t* suspendCount)
     assert(hThread != GetKernelObject(CURRENT_THREAD_HANDLE));
 
     hThread->suspended = false;
-    hThread->suspended.notify_all();
+    ATOMIC_NOTIFY_ALL(hThread->suspended);
 
     return S_OK;
 }
@@ -538,7 +539,7 @@ bool KeSetEvent(XKEVENT* pEvent, uint32_t Increment, bool Wait)
     bool result = QueryKernelObject<Event>(*pEvent)->Set();
 
     ++g_keSetEventGeneration;
-    g_keSetEventGeneration.notify_all();
+    ATOMIC_NOTIFY_ALL(g_keSetEventGeneration);
 
     return result;
 }
@@ -807,7 +808,7 @@ uint32_t NtSuspendThread(GuestThreadHandle* hThread, uint32_t* suspendCount)
     assert(hThread != GetKernelObject(CURRENT_THREAD_HANDLE) && hThread->GetThreadId() == GuestThread::GetCurrentThreadId());
 
     hThread->suspended = true;
-    hThread->suspended.wait(true);
+    ATOMIC_WAIT(hThread->suspended, true);
 
     return S_OK;
 }
@@ -1033,6 +1034,18 @@ uint32_t NtWaitForSingleObjectEx(uint32_t Handle, uint32_t WaitMode, uint32_t Al
 
     if (IsKernelObject(Handle))
     {
+#ifdef __SWITCH__
+        // Main thread time spent waiting on game jobs (physics, workers), for the perf line in plume_deko3d.cpp.
+        extern std::atomic<uint64_t> g_switchMainGuestWaitUs;
+        extern bool SwitchIsMainThread();
+        if (SwitchIsMainThread())
+        {
+            auto start = std::chrono::steady_clock::now();
+            uint32_t result = GetKernelObject(Handle)->Wait(timeout);
+            g_switchMainGuestWaitUs += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+            return result;
+        }
+#endif
         return GetKernelObject(Handle)->Wait(timeout);
     }
     else
@@ -1211,6 +1224,20 @@ void KeBugCheckEx()
     __builtin_debugtrap();
 }
 
+#ifdef __SWITCH__
+// Hang diagnostics: the last critical section a thread had to wait for; the watchdog prints its owner (r13).
+static std::atomic<XRTL_CRITICAL_SECTION*> g_lastContendedCs;
+
+extern "C" void SwitchLogContendedCriticalSection()
+{
+    if (auto* cs = g_lastContendedCs.load())
+    {
+        fprintf(stderr, "watchdog: last contended critical section %08X: owner r13 %08X, recursion %d\n",
+            g_memory.MapVirtual(cs), cs->OwningThread.get(), int32_t(cs->RecursionCount.get()));
+    }
+}
+#endif
+
 void RtlEnterCriticalSection(XRTL_CRITICAL_SECTION* cs)
 {
     be<uint32_t> thisThread = GetPPCContext()->r13.u32;
@@ -1222,13 +1249,17 @@ void RtlEnterCriticalSection(XRTL_CRITICAL_SECTION* cs)
     {
         be<uint32_t> previousOwner = 0;
 
-        if (owningThread.compare_exchange_weak(previousOwner, thisThread) || previousOwner == thisThread)
+        // strong: a spurious weak failure (ARM) left previousOwner 0 and the thread waited forever on a free lock.
+        if (owningThread.compare_exchange_strong(previousOwner, thisThread) || previousOwner == thisThread)
         {
             cs->RecursionCount = cs->RecursionCount.get() + 1;
             return;
         }
 
-        owningThread.wait(previousOwner);
+#ifdef __SWITCH__
+        g_lastContendedCs = cs;
+#endif
+        ATOMIC_WAIT_AT(owningThread, previousOwner, &cs->OwningThread);
     }
 }
 
@@ -1246,7 +1277,7 @@ void RtlLeaveCriticalSection(XRTL_CRITICAL_SECTION* cs)
 
     std::atomic_ref owningThread(cs->OwningThread);
     owningThread.store(0);
-    owningThread.notify_one();
+    ATOMIC_NOTIFY_AT(owningThread, &cs->OwningThread);
 }
 
 uint32_t NtAllocateVirtualMemory(be<uint32_t>* BaseAddress, be<uint32_t>* RegionSize, uint32_t AllocationType, uint32_t Protect, uint32_t DebugMemory)

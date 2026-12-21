@@ -1,6 +1,7 @@
 cmake_minimum_required (VERSION 3.20)
 
-if(NOT DEFINED ENV{VCPKG_ROOT})
+# The Switch build uses devkitPro portlibs instead of vcpkg.
+if(NOT DEFINED ENV{VCPKG_ROOT} AND NOT CMAKE_TOOLCHAIN_FILE MATCHES "[Ss]witch\\.cmake$")
     message(FATAL_ERROR "VCPKG_ROOT is not defined!")
 endif()
 
@@ -40,6 +41,15 @@ if (MARATHON_RECOMP_ARCHITECTURE STREQUAL "x86_64" OR MARATHON_RECOMP_ARCHITECTU
     )
 endif()
 
+if (NINTENDO_SWITCH)
+    # Tegra X1: 3x A57 usable by applications.
+    add_compile_options(-mcpu=cortex-a57 "SHELL:-include ${CMAKE_SOURCE_DIR}/toolchains/switch_gcc_compat.h")
+    # GCC-only error clang doesn't have: members named like their type (e.g. `Foo Foo;`) in game headers.
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
+    # POSIX headers newlib lacks (sys/mman.h).
+    include_directories(SYSTEM "${CMAKE_SOURCE_DIR}/toolchains/switch_include")
+endif()
+
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
     # Normally only defined by Visual Studio, added for consistency
     add_compile_definitions(_DEBUG)
@@ -51,7 +61,29 @@ if (NOT WIN32)
 endif()
 
 add_subdirectory(${MARATHON_RECOMP_THIRDPARTY_ROOT})
-add_subdirectory(${MARATHON_RECOMP_TOOLS_ROOT})
+
+if (NINTENDO_SWITCH)
+    # Build tools run on the host, so they are built in a separate native configure and imported here.
+    # TODO(switch phase 0): XenonUtils (linked by MarathonRecomp) still needs a cross-compiled target.
+    set(MARATHON_RECOMP_HOST_TOOLS_DIR "" CACHE PATH "Directory with natively built file_to_c, XenonRecomp, XenosRecomp, u8extract and xexshaderextract.")
+
+    foreach (HOST_TOOL file_to_c XenonRecomp XenosRecomp u8extract xexshaderextract)
+        find_program(HOST_TOOL_${HOST_TOOL} NAMES ${HOST_TOOL} PATHS "${MARATHON_RECOMP_HOST_TOOLS_DIR}" NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        add_executable(${HOST_TOOL} IMPORTED GLOBAL)
+        set_target_properties(${HOST_TOOL} PROPERTIES IMPORTED_LOCATION "${HOST_TOOL_${HOST_TOOL}}")
+    endforeach()
+
+    # Libraries the game links that normally come in with the tools, cross-compiled here.
+    set(THIRDPARTY_ROOT "${MARATHON_RECOMP_TOOLS_ROOT}/XenonRecomp/thirdparty")
+    add_subdirectory("${THIRDPARTY_ROOT}" xenon_thirdparty)
+    add_subdirectory("${MARATHON_RECOMP_TOOLS_ROOT}/XenonRecomp/XenonUtils" XenonUtils)
+    set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "")
+    set(ZSTD_BUILD_SHARED OFF CACHE BOOL "")
+    set(ZSTD_BUILD_TESTS OFF CACHE BOOL "")
+    add_subdirectory("${MARATHON_RECOMP_TOOLS_ROOT}/XenosRecomp/thirdparty/zstd/build/cmake" zstd)
+else()
+    add_subdirectory(${MARATHON_RECOMP_TOOLS_ROOT})
+endif()
 
 # Include sub-projects.
 add_subdirectory("MarathonRecompLib")

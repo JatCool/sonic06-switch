@@ -46,7 +46,7 @@ static bool CanDequeueAchievement()
 
     const auto sound = pDoc->m_spAudioPlayer->FindSound(soundBankId, "deside");
 
-    if (sound.ID == -1)
+    if (sound.ID() == UINT32_MAX)
         return false;
 
     // Only dequeue achievements when achievement sound is available.

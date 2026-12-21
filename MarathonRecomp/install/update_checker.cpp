@@ -171,6 +171,8 @@ void UpdateChecker::visitWebsite()
 #elif defined(__APPLE__)
     std::string command = "open " + std::string(VISIT_URL) + " &";
     std::system(command.c_str());
+#elif defined(__SWITCH__)
+    // shortcut: no browser launch; the web applet (webPageCreate) could open VISIT_URL later.
 #else
     static_assert(false, "Visit website not implemented for this platform.");
 #endif

@@ -2,6 +2,7 @@
 #include <kernel/io/file_system.h>
 #include <kernel/memory.h>
 #include <app.h>
+#include <os/logger.h>
 
 extern "C"
 {
@@ -203,12 +204,22 @@ bool MoviePlayer::Open(const std::filesystem::path& path, int32_t audioStreamId,
     m_loop = loop;
 
     auto pathString = path.u8string();
+#ifdef __SWITCH__
+    // "sdmc:/..." reads to ffmpeg as a URL with an unknown "sdmc" scheme; spell out the file protocol.
+    pathString = u8"file:" + pathString;
+#endif
 
     if (avformat_open_input(&m_pFormat, (const char*)pathString.c_str(), nullptr, nullptr) < 0)
+    {
+        LOGFN_ERROR("Movie: can't open {}", (const char*)pathString.c_str());
         return false;
+    }
 
     if (avformat_find_stream_info(m_pFormat, nullptr) < 0)
+    {
+        LOGN_ERROR("Movie: no stream info");
         return false;
+    }
 
     m_videoStreamIndex = av_find_best_stream(m_pFormat, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
 
@@ -219,7 +230,10 @@ bool MoviePlayer::Open(const std::filesystem::path& path, int32_t audioStreamId,
     m_pVideoCodec = OpenCodec(pVideoStream);
 
     if (!m_pVideoCodec)
+    {
+        LOGN_ERROR("Movie: no video decoder");
         return false;
+    }
 
     Width = m_pVideoCodec->width;
     Height = m_pVideoCodec->height;
@@ -227,6 +241,7 @@ bool MoviePlayer::Open(const std::filesystem::path& path, int32_t audioStreamId,
     // Falls back to r_frame_rate for files that don't report an average rate
     FrameRate = static_cast<float>(av_q2d(av_guess_frame_rate(m_pFormat, pVideoStream, nullptr)));
     m_chromaPitch = (Width + 1) / 2;
+    LOGFN("Movie: opened {}x{} at {} fps, audio stream {}, loop {}", Width, Height, FrameRate, audioStreamId, loop);
 
     if (audioStreamId != -1)
         OpenAudio(audioStreamId, isMusic);
@@ -460,6 +475,7 @@ bool MoviePlayer::CopyNextFrame(const XmvVideoFrame* pFrame)
     if (!m_started && !m_frames.empty())
     {
         m_started = true;
+        LOGN("Movie: first frame");
         m_clockUpdated = std::chrono::steady_clock::now();
     }
 
@@ -534,6 +550,7 @@ void MoviePlayer::DecodeThread()
     av_packet_free(&pPacket);
 
     m_decodeFinished = true;
+    LOGN("Movie: decoding finished");
 }
 
 void MoviePlayer::Decode(AVCodecContext* pCodec, const AVPacket* pPacket, AVFrame* pFrame)

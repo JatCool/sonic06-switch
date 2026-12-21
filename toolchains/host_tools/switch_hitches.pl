@@ -1,0 +1,7 @@
+# Summary of hitches.bin: per hitch, duration in samples and the main thread's most common stack (guest+host), and what it waits for
+use strict; my($elf,$bin,$depth)=@ARGV; $depth||=9; my(@a,@n); open my $n,'-|','C:/devkitPro/devkitA64/bin/aarch64-none-elf-nm.exe','-nC','--defined-only',$elf; while(<$n>){if(/^([0-9a-f]+) [tTwW] (.+?)\r?$/){push @a,hex $1;push @n,$2}}
+my %m; sub sym{my $x=shift;$m{$x}//=do{my($l,$h)=(0,$#a);while($l<$h){my $m=($l+$h+1)>>1;$a[$m]<=$x?($l=$m):($h=$m-1)}my $s=$n[$l];$s=~s/\(PPCContext&.*//;$s=~s/std::__detail::__variant.*/VARIANT/;substr($s,0,48)}}
+open my $f,'<:raw',$bin or die;local $/;my $d=<$f>;my(%h,%len);
+for(my $p=0;$p+68<=length $d;$p+=68){my($s,$t,$pc,@fr)=unpack'V17',substr$d,$p,68;my $k=int($s/1000);my @st=map{sym($_)}$pc,map{$_-4}grep{$_}@fr;$len{$k}{$s}=1;my @u;for(@st){push @u,$_ if !@u||$u[-1]ne$_}
+ if($t==4294967295){$h{$k}{main}{join' < ',@u[0..($#u<$depth?$#u:$depth)]}++}elsif($st[0]!~/^svc(Wait|Sleep)/){$h{$k}{"t$t"}{join' < ',@u[0..($#u<$depth?$#u:$depth)]}++}}
+for my $k(sort{$a<=>$b}keys%h){my $n=keys%{$len{$k}};print "hitch $k: $n samples\n";for my $t('main',grep{$_ ne'main'}sort{my($x,$y)=(0,0);$x+=$_ for values%{$h{$k}{$a}};$y+=$_ for values%{$h{$k}{$b}};$y<=>$x}keys%{$h{$k}}){my $tot=0;$tot+=$_ for values%{$h{$k}{$t}};next if $t ne'main'&&$tot<$n*.3;my @o=sort{$h{$k}{$t}{$b}<=>$h{$k}{$t}{$a}}keys%{$h{$k}{$t}};print "   $t($tot): $h{$k}{$t}{$_}x $_\n" for @o[0..($#o<1?$#o:1)]}}

@@ -200,6 +200,30 @@
                 "CMAKE_BUILD_TYPE": "Release",
                 "CMAKE_INTERPROCEDURAL_OPTIMIZATION": true
             }
+        },
+        {
+            "name": "switch-Release",
+            "displayName": "Switch-Release (devkitPro)",
+            "generator": "Ninja",
+            "environment": { "DEVKITPRO": "C:/devkitPro" },
+            "binaryDir": "${sourceDir}/out/build/${presetName}",
+            "installDir": "${sourceDir}/out/install/${presetName}",
+            "cacheVariables": {
+                "CMAKE_TOOLCHAIN_FILE": {
+                    "value": "${sourceDir}/toolchains/switch.cmake",
+                    "type": "FILEPATH"
+                },
+                "MARATHON_RECOMP_HOST_TOOLS_DIR": "${sourceDir}/out/host-tools-bin",
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_INTERPROCEDURAL_OPTIMIZATION": true
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "switch-Release",
+            "configurePreset": "switch-Release",
+            "environment": { "DEVKITPRO": "C:/devkitPro" }
         }
     ]
 }

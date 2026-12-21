@@ -34,7 +34,7 @@ void Game_PlaySound(const char* in_pSoundBankName, const char* in_pSoundName)
 
     const auto sound = pAudioPlayer->FindSound(soundBankId, in_pSoundName);
 
-    if (sound.ID == -1)
+    if (sound.ID() == UINT32_MAX)
         return;
 
     pAudioPlayer->CreateCue(sound);

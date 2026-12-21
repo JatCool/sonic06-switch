@@ -216,4 +216,10 @@ using RenderCommand = std::variant<
     RenderCommands::SetConditionalRendering,
     RenderCommands::SetClipPlane>;
 
-extern moodycamel::BlockingConcurrentQueue<RenderCommand> g_renderQueue;
+struct RenderQueueTraits : moodycamel::ConcurrentQueueDefaultTraits
+{
+    // Thousands of commands a frame: without this every 32 of them allocate and free a block.
+    static const bool RECYCLE_ALLOCATED_BLOCKS = true;
+};
+
+extern moodycamel::BlockingConcurrentQueue<RenderCommand, RenderQueueTraits> g_renderQueue;

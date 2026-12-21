@@ -116,7 +116,7 @@ PPC_FUNC(sub_8219DD88)
             {
                 const auto seaspray = pSound->m_spAudioPlayer->FindSound(soundBankId, "seaspray");
 
-                if (seaspray.ID != -1)
+                if (seaspray.ID() != UINT32_MAX)
                 {
                     const auto& rCommonSounds = *Sonicteam::Globals::ms_pCommonSounds;
 
@@ -136,7 +136,7 @@ PPC_FUNC(sub_8219DD88)
                     }
 
                     if (found && i < pSound->m_CommonSounds.Capacity())
-                        pSound->m_CommonSounds[i].ID = seaspray.ID;
+                        pSound->m_CommonSounds[i] = seaspray;
                 }
             }
         }
@@ -154,7 +154,7 @@ PPC_FUNC(sub_8219DD88)
             const auto srcSound = in_pBase->m_spAudioPlayer->FindSound(soundBankId, in_src);
             const auto dstSound = in_pBase->m_spAudioPlayer->FindSound(soundBankId, in_dst);
 
-            if (srcSound.ID == -1 || dstSound.ID == -1)
+            if (srcSound.ID() == UINT32_MAX || dstSound.ID() == UINT32_MAX)
                 return;
 
             for (auto& rSound : in_rSounds)
