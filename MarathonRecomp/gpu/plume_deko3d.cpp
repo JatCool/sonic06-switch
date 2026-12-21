@@ -255,8 +255,9 @@ static constexpr uint32_t DiagRepeats = 3, DiagLatency = 5; // frames from setti
 // Summed per frame in video.cpp, printed on the perf line.
 extern std::atomic<uint64_t> g_switchCpuFrameUs, g_switchRenderWaitUs, g_switchMainGuestWaitUs;
 // Havok step (os/switch/physics_perf_switch.cpp).
-extern std::atomic<uint64_t> g_switchPhysicsStepUs, g_switchPhysicsSlowestStepUs;
+extern std::atomic<uint64_t> g_switchPhysicsStepUs, g_switchPhysicsSlowestStepUs, g_switchPhysicsMilliSubsteps;
 extern std::atomic<uint32_t> g_switchPhysicsSteps, g_switchPhysicsActiveIslands, g_switchPhysicsMostActiveIslands, g_switchPhysicsInactiveIslands;
+void SwitchPrintJobStats(uint32_t frames);
 
 namespace plume
 {
@@ -522,15 +523,18 @@ namespace plume
                 if (frames)
                     fprintf(stderr, "; main %.1f (of it waiting on game jobs %.1f) render wait %.1f ms", g_switchCpuFrameUs.exchange(0) / 1e3 / frames,
                         g_switchMainGuestWaitUs.exchange(0) / 1e3 / frames, g_switchRenderWaitUs.exchange(0) / 1e3 / frames);
-                // Havok: ms per frame and steps per frame (above 1: sub-stepping), then per step.
+                // Havok: ms per frame, stepDeltaTime calls per frame (1 = one per game frame) and the fixed-size
+                // steps they run inside, then per call.
                 if (const uint32_t steps = g_switchPhysicsSteps.exchange(0); frames && steps)
                 {
-                    fprintf(stderr, "; physics %.1f ms in %.2f steps per frame, slowest step %.1f ms, islands active %.0f (most %u) asleep %.0f",
-                        g_switchPhysicsStepUs.exchange(0) / 1e3 / frames, double(steps) / frames, g_switchPhysicsSlowestStepUs.exchange(0) / 1e3,
+                    fprintf(stderr, "; physics %.1f ms in %.2f calls (%.2f Havok steps) per frame, slowest call %.1f ms, islands active %.0f (most %u) asleep %.0f",
+                        g_switchPhysicsStepUs.exchange(0) / 1e3 / frames, double(steps) / frames, g_switchPhysicsMilliSubsteps.exchange(0) / 1e3 / frames,
+                        g_switchPhysicsSlowestStepUs.exchange(0) / 1e3,
                         double(g_switchPhysicsActiveIslands.exchange(0)) / steps, g_switchPhysicsMostActiveIslands.exchange(0),
                         double(g_switchPhysicsInactiveIslands.exchange(0)) / steps);
                 }
                 fputc('\n', stderr);
+                SwitchPrintJobStats(frames);
                 perfPresents += frames;
                 perfSeconds = 0;
                 perfStart = armGetSystemTick();

@@ -1,4 +1,6 @@
-$src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\out\build\switch-Release\MarathonRecomp\MarathonRecomp.nro'))
+# -Build: another build folder under out/build, e.g. switch-Release-exactvmsum for an A/B comparison.
+param([string]$Build = 'switch-Release')
+$src = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\out\build\$Build\MarathonRecomp\MarathonRecomp.nro"))
 $sh = New-Object -ComObject Shell.Application
 $sw = $sh.NameSpace(17).Items() | ? Name -eq 'Switch'
 if (-not $sw) { 'NO SWITCH'; exit 1 }

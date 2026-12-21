@@ -170,3 +170,8 @@ CONFIG_DEFINE_LOCALISED("Codes", bool, UseOriginalAchievementText, false, false)
 CONFIG_DEFINE_LOCALISED("Codes", bool, UsePS3TypoFixes, true, false);
 
 CONFIG_DEFINE("Update", time_t, LastChecked, 0, false);
+
+#ifdef __SWITCH__
+// Havok steps per second; 0 keeps the game's 120 (os/switch/physics_perf_switch.cpp).
+CONFIG_DEFINE("Switch", uint32_t, PhysicsStepRate, 0, false);
+#endif
