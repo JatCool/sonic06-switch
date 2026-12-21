@@ -267,6 +267,13 @@ int main(int argc, char *argv[])
 
     std::filesystem::path modulePath;
     bool isGameInstalled = Installer::checkGameInstall(GetGamePath(), modulePath);
+#ifdef __SWITCH__
+    if (!isGameInstalled)
+    {
+        [[noreturn]] void SwitchFatalMissingGame(const char* path);
+        SwitchFatalMissingGame((GetGamePath() / "game" / "default.xex").string().c_str());
+    }
+#endif
     bool runInstallerWizard = forceInstaller || forceDLCInstaller || !isGameInstalled;
     if (runInstallerWizard)
     {

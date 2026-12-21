@@ -10,6 +10,33 @@ All credit for the recompilation goes to the MarathonRecomp, XenonRecomp and Xen
 
 **No game files are included.** You need your own copy of the game.
 
+## Install (players)
+You need: a Switch with Atmosphère custom firmware, about 6 GB free on the SD card, and **your own copy** of
+Sonic the Hedgehog (2006) for Xbox 360 as an ISO (or the `game` folder of an installed PC Marathon Recompiled).
+
+1. Download `sonic06-switch-<version>.zip` from [Releases](https://github.com/JatCool/sonic06-switch/releases) and unzip it on your PC.
+2. Add the game files (pick one):
+   - drag your game **ISO** onto `EXTRACT_GAME_FROM_ISO.bat` (Windows; takes a few minutes), or
+   - copy the contents of the disc / of the PC version's `game` folder into `switch/MarathonRecomp/game/`
+     (so that `switch/MarathonRecomp/game/default.xex` exists).
+3. Copy the `switch` folder to the root of the SD card (merge with the existing one).
+4. On the Switch: **hold R while starting any installed game** (title override, full memory), then pick
+   `MarathonRecomp` in the homebrew menu. Starting from the album/applet mode does not work: not enough memory.
+
+Tips: for the best frame rate set the CPU to 1785 MHz and the GPU to 844 MHz in sys-clk (optional). Saves and
+settings live in `sdmc:/switch/MarathonRecomp/`.
+
+Known issues (alpha): FPS drops to 40-50 in physics-heavy places; lens flares show through walls; the sky can be black in
+a cutscene after a level; rare crashes during loading. Report problems with `sdmc:/switch/MarathonRecomp/stderr.txt`
+and the newest file in `sdmc:/atmosphere/crash_reports/`.
+
+### Встановлення (українською)
+Потрібно: Switch з Atmosphère, ~6 ГБ вільного місця на SD-карті і **власна копія** Sonic the Hedgehog (2006) для Xbox 360 (ISO або тека `game` з ПК-версії).
+1. Завантаж `sonic06-switch-<версія>.zip` з [Releases](https://github.com/JatCool/sonic06-switch/releases) і розпакуй на ПК.
+2. Перетягни ISO гри на `EXTRACT_GAME_FROM_ISO.bat` (або скопіюй файли гри в `switch/MarathonRecomp/game/`, щоб там був `default.xex`).
+3. Скопіюй теку `switch` у корінь SD-карти.
+4. На консолі **затисни R під час запуску будь-якої гри** і вибери `MarathonRecomp` у меню homebrew. З альбому не працює.
+
 ## Status
 Playable on a Switch Lite (Atmosphère, title override): menus, cutscenes, Soleanna and the first levels. Main open
 problem: FPS drops in physics-heavy places. Details, open issues and workflow: [docs/SWITCH_HANDOFF.md](docs/SWITCH_HANDOFF.md);

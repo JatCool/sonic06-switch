@@ -207,7 +207,7 @@ extern "C" void userAppInit(void)
     PadState pad;
     padInitializeDefault(&pad);
 
-    printf("Marathon Recompiled cannot start:\n\n%s\n\n"
+    printf("Sonic 2006 Switch Edition cannot start:\n\n%s\n\n"
            "Launch it by holding R while starting a game (title override), not from the album.\n\n"
            "Press + to exit.\n", message);
 
@@ -222,6 +222,12 @@ extern "C" void userAppInit(void)
 
     consoleExit(nullptr);
     exit(1);
+}
+
+// For main.cpp: the PC installer wizard can't run on the Switch, the game files are copied to the SD card instead.
+[[noreturn]] void SwitchFatalMissingGame(const char* path)
+{
+    SwitchFatal("Game files not found: %s is missing.\n\nCopy the files of your copy of the game (Xbox 360 disc contents) to\nsdmc:/switch/MarathonRecomp/game/", path);
 }
 #else
 constexpr size_t DEFAULT_HOST_MEMORY_BEGIN = 0x100000000;
