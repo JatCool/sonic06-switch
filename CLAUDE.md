@@ -5,7 +5,8 @@ the Switch build only: preset `switch-Release`, devkitPro (libnx + deko3d), code
 Don't break the upstream PC code paths, but don't spend time on them.
 
 Start every session by reading `docs/SWITCH_HANDOFF.md` ("Актуальний стан" — state and open problems, "Робочий цикл" —
-build/upload/logs) and `docs/SWITCH_PERF_PLAN.md` (current optimization plan). Write to the user in Ukrainian.
+build/upload/logs) and `docs/SWITCH_OPTIMIZATION.md` (what sped the game up, what did not, how to repeat it, what is next);
+`docs/SWITCH_PERF_PLAN.md` is the full log of measurements per build. Write to the user in Ukrainian.
 
 - Build: `$env:TMP="$env:LOCALAPPDATA\Temp"; $env:TEMP=$env:TMP; cmake --build --preset switch-Release` (without TMP the
   compiler fails with "Cannot create temporary file in C:\WINDOWS\"). Fresh clone: run `switch/apply_patches.ps1` first.
@@ -14,4 +15,5 @@ build/upload/logs) and `docs/SWITCH_PERF_PLAN.md` (current optimization plan). W
   user clicks Yes; the script verifies the hash), the user plays, then `switch/scripts/pull.ps1 runNN` → `out/logs/runNN`.
   Keep each build's ELF (`out/logs/perfNN.elf`) to symbolize profiles and crash reports. `out/` is not in git.
 - Measure FPS/frame time with the `perf:` line in `stderr.txt`, not only with the profiler (it adds CPU load).
+- PC tests of native functions and profile scripts: `switch/analysis/` (its README says how to run them).
 - Never commit game files (`MarathonRecompLib/private/`, extracted game data).

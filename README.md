@@ -23,11 +23,11 @@ Sonic the Hedgehog (2006) for Xbox 360 as an ISO (or the `game` folder of an ins
 4. On the Switch: **hold R while starting any installed game** (title override, full memory), then pick
    `MarathonRecomp` in the homebrew menu. Starting from the album/applet mode does not work: not enough memory.
 
-Tips: for the best frame rate set the CPU to 1785 MHz and the GPU to 844 MHz in sys-clk (optional). Saves and
-settings live in `sdmc:/switch/MarathonRecomp/`.
+Tips: 1326 MHz CPU is enough for 60 FPS almost everywhere; for the heaviest places set the CPU to 1785 MHz and the GPU to
+844 MHz in sys-clk (optional). Saves and settings live in `sdmc:/switch/MarathonRecomp/`.
 
-Known issues (alpha): FPS drops to 40-50 in physics-heavy places; lens flares show through walls; the sky can be black in
-a cutscene after a level; rare crashes during loading. Report problems with `sdmc:/switch/MarathonRecomp/stderr.txt`
+Known issues (alpha): FPS drops to 48-58 in the heaviest places; a rare crash after long play; lens flares show through walls;
+the sky can be black in a cutscene after a level; hitches while a level loads. Report problems with `sdmc:/switch/MarathonRecomp/stderr.txt`
 and the newest file in `sdmc:/atmosphere/crash_reports/`.
 
 ### Встановлення (українською)
@@ -38,10 +38,16 @@ and the newest file in `sdmc:/atmosphere/crash_reports/`.
 4. На консолі **затисни R під час запуску будь-якої гри** і вибери `MarathonRecomp` у меню homebrew. З альбому не працює.
 
 ## Status
-Playable on a Switch Lite (Atmosphère, title override): menus, cutscenes, Soleanna and the first levels. Main open
-problem: FPS drops in physics-heavy places. Details, open issues and workflow: [docs/SWITCH_HANDOFF.md](docs/SWITCH_HANDOFF.md);
-performance plan with measurements: [docs/SWITCH_PERF_PLAN.md](docs/SWITCH_PERF_PLAN.md); port overview by phase:
-[docs/SWITCH_PORT.md](docs/SWITCH_PORT.md).
+Playable on a Switch Lite (Atmosphère, title override): menus, cutscenes, Soleanna, Wave Ocean and the desert level. At
+1326 MHz CPU it holds 60 FPS almost everywhere and 52-58 on average in the heaviest places (many physics objects at once), with moments of about 48. In the game
+the face buttons work by position, as on an Xbox pad (B jumps); in menus by label (A accepts, B goes back).
+
+Known issues: a rare crash from corrupted guest memory (cause unknown; seen on the second run of Wave Ocean), lens flares
+visible through walls, a black sky in the cutscene after Wave Ocean, hitches while a level loads.
+
+- [docs/SWITCH_OPTIMIZATION.md](docs/SWITCH_OPTIMIZATION.md) — what made it fast, what did not, how to reuse it (Ukrainian)
+- [docs/SWITCH_HANDOFF.md](docs/SWITCH_HANDOFF.md) — state, open problems, workflow; [docs/SWITCH_PERF_PLAN.md](docs/SWITCH_PERF_PLAN.md) — all measurements
+- [docs/SWITCH_PORT.md](docs/SWITCH_PORT.md) — the port by phase
 
 ## Where the Switch code is
 - `MarathonRecomp/gpu/plume_deko3d*` — deko3d renderer backend; `MarathonRecomp/apu/driver/audren_driver.*` — audio;
@@ -50,6 +56,7 @@ performance plan with measurements: [docs/SWITCH_PERF_PLAN.md](docs/SWITCH_PERF_
 - `switch/patches/` — changes to the submodules (XenonRecomp, XenosRecomp, MarathonRecompResources), applied by
   `switch/apply_patches.ps1`. After changing a submodule, re-export its patch: `git -C <submodule> diff --binary > switch/patches/<name>.patch`.
 - `switch/scripts/` — console workflow over MTP (upload, pull logs, screenshots) and shader/profile analysis.
+- `switch/analysis/` — PC tests of the native functions against the recompiled ones, log and profile scripts.
 
 ## Build (Windows)
 1. `git clone --recursive https://github.com/JatCool/sonic06-switch`
