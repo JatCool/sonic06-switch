@@ -208,7 +208,9 @@ struct GuestTexture : GuestBaseTexture
     void* mappedMemory = nullptr;
     ankerl::unordered_dense::map<uint32_t, std::unique_ptr<RenderFramebuffer>> framebuffers;
     std::vector<std::unique_ptr<RenderTextureView>> framebufferViews;
-    std::unique_ptr<GuestTexture> patchedTexture;
+    std::unique_ptr<GuestTexture> patchedTexture; // PlayStation buttons
+    std::unique_ptr<GuestTexture> nintendoTexture; // labels for menus, or the only Nintendo variant
+    std::unique_ptr<GuestTexture> gameplayTexture; // Switch: nintendoTexture with face buttons by position
     struct GuestSurface* sourceSurface = nullptr;
     ankerl::unordered_dense::set<GuestSurface*> sliceSurfaces;
 };
@@ -270,5 +272,8 @@ struct GuestShader : GuestResource
 };
 
 extern std::unique_ptr<GuestTexture> LoadTexture(const uint8_t* data, size_t dataSize, RenderComponentMapping componentMapping = RenderComponentMapping());
+
+// Fills patchedTexture/nintendoTexture/gameplayTexture if the DDS has a button patch.
+extern void DiffPatchTexture(GuestTexture& texture, const uint8_t* data, uint32_t dataSize);
 
 extern void VideoConfigValueChangedCallback(const class IConfigDef* config);

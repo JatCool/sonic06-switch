@@ -262,29 +262,16 @@ static std::vector<size_t> g_tlsFreeIndices;
 static size_t g_tlsNextIndex = 0;
 static Mutex g_tlsAllocationMutex;
 
-static uint32_t& KeTlsGetValueRef(size_t index)
+// Bare guest functions: the Havok timers call these up to 40000 times a frame, 7% of its step through host TLS.
+PPC_FUNC(__imp__KeTlsGetValue)
 {
-    // Having this a global thread_local variable
-    // for some reason crashes on boot in debug builds.
-    thread_local std::vector<uint32_t> s_tlsValues;
-
-    if (s_tlsValues.size() <= index)
-    {
-        s_tlsValues.resize(index + 1, 0);
-    }
-
-    return s_tlsValues[index];
+    ctx.r3.u64 = PPC_LOAD_U32(ctx.r13.u32 + GUEST_KE_TLS_OFFSET + ctx.r3.u32 * 4);
 }
 
-uint32_t KeTlsGetValue(uint32_t dwTlsIndex)
+PPC_FUNC(__imp__KeTlsSetValue)
 {
-    return KeTlsGetValueRef(dwTlsIndex);
-}
-
-uint32_t KeTlsSetValue(uint32_t dwTlsIndex, uint32_t lpTlsValue)
-{
-    KeTlsGetValueRef(dwTlsIndex) = lpTlsValue;
-    return TRUE;
+    PPC_STORE_U32(ctx.r13.u32 + GUEST_KE_TLS_OFFSET + ctx.r3.u32 * 4, ctx.r4.u32);
+    ctx.r3.u64 = TRUE;
 }
 
 void KeBugCheck()
@@ -300,6 +287,12 @@ uint32_t KeTlsAlloc()
         size_t index = g_tlsFreeIndices.back();
         g_tlsFreeIndices.pop_back();
         return index;
+    }
+
+    if (g_tlsNextIndex == GUEST_KE_TLS_COUNT)
+    {
+        LOG_ERROR("Out of TLS slots");
+        return 0xFFFFFFFF; // TLS_OUT_OF_INDEXES
     }
 
     return g_tlsNextIndex++;
@@ -1315,8 +1308,6 @@ GUEST_FUNCTION_HOOK(__imp__XMAReleaseContext, XMAReleaseContext);
 GUEST_FUNCTION_HOOK(__imp__XMACreateContext, XMACreateContext);
 GUEST_FUNCTION_HOOK(__imp__KeQueryPerformanceFrequency, KeQueryPerformanceFrequency);
 GUEST_FUNCTION_HOOK(__imp__RtlTryEnterCriticalSection, RtlTryEnterCriticalSection);
-GUEST_FUNCTION_HOOK(__imp__KeTlsGetValue, KeTlsGetValue);
-GUEST_FUNCTION_HOOK(__imp__KeTlsSetValue, KeTlsSetValue);
 GUEST_FUNCTION_HOOK(__imp__KeBugCheck, KeBugCheck);
 GUEST_FUNCTION_HOOK(__imp__KeTlsAlloc, KeTlsAlloc);
 GUEST_FUNCTION_HOOK(__imp__KeTlsFree, KeTlsFree);

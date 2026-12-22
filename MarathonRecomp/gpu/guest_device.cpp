@@ -2,6 +2,7 @@
 #include "render_command.h"
 #include "video_internal.h"
 
+#include <hid/hid.h>
 #include <kernel/function.h>
 #include <kernel/memory.h>
 #include <user/config.h>
@@ -171,10 +172,24 @@ static void SetRenderState(GuestDevice* device, uint32_t value)
 
 static void SetTexture(GuestDevice* device, uint32_t index, GuestTexture* texture)
 {
-    if (Config::GetPreferredControllerIcons() == EControllerIcons::PlayStation &&
-        texture != nullptr && texture->patchedTexture != nullptr)
+    // Runs thousands of times a frame: only textures with button patches ask for the icons.
+    if (texture != nullptr && (texture->patchedTexture != nullptr || texture->nintendoTexture != nullptr))
     {
-        texture = texture->patchedTexture.get();
+        const auto icons = Config::GetPreferredControllerIcons();
+
+        if (icons == EControllerIcons::PlayStation && texture->patchedTexture != nullptr)
+        {
+            texture = texture->patchedTexture.get();
+        }
+        else if (icons == EControllerIcons::Nintendo && texture->nintendoTexture != nullptr)
+        {
+#ifdef __SWITCH__
+            if (texture->gameplayTexture != nullptr && HID::IsGameplayLayout())
+                texture = texture->gameplayTexture.get();
+            else
+#endif
+                texture = texture->nintendoTexture.get();
+        }
     }
 
     g_renderQueue.enqueue(RenderCommands::SetTexture

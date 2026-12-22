@@ -920,6 +920,11 @@ EControllerIcons Config::GetPreferredControllerIcons(uint32_t in_userId)
     if (Config::ControllerIcons != EControllerIcons::Auto)
         return Config::ControllerIcons;
 
+#ifdef __SWITCH__
+    // SDL does not report our libnx pad as a Nintendo one, and there is no other kind of pad here.
+    return EControllerIcons::Nintendo;
+#endif
+
     static EControllerIcons lastIcons = EControllerIcons::Xbox;
 
     const auto pApp = AppMarathonRecomp::GetInstance();

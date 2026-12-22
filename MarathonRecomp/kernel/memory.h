@@ -22,6 +22,7 @@ struct Memory
 
     uint32_t GetVirtualUsage();
     uint32_t GetPhysicalUsage();
+    bool IsVirtualCommitted(uint32_t address);
 
     void* AllocPhysical(size_t size, size_t alignment = 0);
     void FreePhysical(void* ptr);

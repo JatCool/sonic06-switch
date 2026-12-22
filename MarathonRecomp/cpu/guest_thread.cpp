@@ -12,7 +12,9 @@ constexpr size_t PCR_SIZE = 0xAB0;
 constexpr size_t TLS_SIZE = 0x100;
 constexpr size_t TEB_SIZE = 0x2E0;
 constexpr size_t STACK_SIZE = 0x80000;
-constexpr size_t TOTAL_SIZE = PCR_SIZE + TLS_SIZE + TEB_SIZE + STACK_SIZE;
+constexpr size_t KE_TLS_SIZE = GUEST_KE_TLS_COUNT * sizeof(uint32_t);
+constexpr size_t TOTAL_SIZE = PCR_SIZE + TLS_SIZE + TEB_SIZE + KE_TLS_SIZE + STACK_SIZE;
+static_assert(GUEST_KE_TLS_OFFSET == PCR_SIZE + TLS_SIZE + TEB_SIZE);
 
 constexpr size_t TEB_OFFSET = PCR_SIZE + TLS_SIZE;
 
@@ -30,7 +32,7 @@ GuestThreadContext::GuestThreadContext(uint32_t cpuNumber)
     *(uint32_t*)(thread + PCR_SIZE + 0x10) = 0xFFFFFFFF; // that one TLS entry that felt quirky
     *(uint32_t*)(thread + PCR_SIZE + TLS_SIZE + 0x14C) = ByteSwap(GuestThread::GetCurrentThreadId()); // thread id
 
-    ppcContext.r1.u64 = g_memory.MapVirtual(thread + PCR_SIZE + TLS_SIZE + TEB_SIZE + STACK_SIZE); // stack pointer
+    ppcContext.r1.u64 = g_memory.MapVirtual(thread + TOTAL_SIZE); // stack pointer
     ppcContext.r13.u64 = g_memory.MapVirtual(thread);
     ppcContext.fpscr.loadFromHost();
 

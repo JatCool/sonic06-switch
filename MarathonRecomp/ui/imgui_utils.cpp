@@ -41,6 +41,10 @@ void InitImGuiUtils()
 {
     g_upTexButtonWindow = LOAD_ZSTD_TEXTURE(g_button_window);
     g_upTexController = LOAD_ZSTD_TEXTURE(g_controller);
+#ifdef __SWITCH__
+    // controller.dds is the game's button font, so the same patch applies to it.
+    DiffPatchTexture(*g_upTexController, decompressZstd(g_controller, g_controller_uncompressed_size).get(), g_controller_uncompressed_size);
+#endif
     g_upTexKbm = LOAD_ZSTD_TEXTURE(g_kbm);
     g_upTexWindow = LOAD_ZSTD_TEXTURE(g_window);
     g_upTexSelectArrow = LOAD_ZSTD_TEXTURE(g_select_arrow);
@@ -1260,6 +1264,9 @@ ImGuiTextInterpData GetHidInterpTextData()
             ? &g_buttonCropsNintendo
             : &g_buttonCropsXenon;
 
+    if (icons == EControllerIcons::Nintendo && g_upTexController->nintendoTexture)
+        buttonTexture = &g_upTexController->nintendoTexture;
+
     if (!AppMarathonRecomp::GetInstance())
     {
         if (const auto pMutator = HID::GetManager()->GetUser(0)->GetMutator())
@@ -1318,6 +1325,10 @@ const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsPS3 =
     { HashStr("button_back"),  { 112, 84, 28, 28 } }
 };
 
+#ifdef __SWITCH__
+// Buttons map by label and Nintendo textures have their glyphs where the Xbox ones are.
+const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsNintendo = g_buttonCropsXenon;
+#else
 // shortcut: reuses the Xbox glyphs with A/B and X/Y swapped (game button names are Xbox-layout, so the
 // bottom face button shows "B" on Nintendo). Needs real Nintendo glyphs (B/A/Y/X, L/R/ZL/ZR, +/-) in controller.dds.
 const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsNintendo =
@@ -1333,6 +1344,7 @@ const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsNintendo =
     { HashStr("button_start"), { 112, 28, 28, 28 } },
     { HashStr("button_back"),  { 140, 28, 28, 28 } }
 };
+#endif
 
 const xxHashMap<ImGuiTextPictureCrop> g_buttonCropsMouse =
 {

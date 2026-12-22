@@ -69,4 +69,35 @@ namespace HID
     {
         return GameWindow::s_isFocused || Config::AllowBackgroundInput;
     }
+
+#ifdef __SWITCH__
+    static bool g_isGameplayLayout{};
+    static bool g_isDialogOpen{};
+    static bool g_isFaceButtonDown{};
+
+    bool IsGameplayLayout()
+    {
+        return g_isGameplayLayout;
+    }
+
+    void UpdateLayout(bool in_isGameplay)
+    {
+        // A button held across the switch would turn into a press of another one.
+        if (!g_isFaceButtonDown)
+            g_isGameplayLayout = in_isGameplay && !g_isDialogOpen;
+
+        g_isDialogOpen = false;
+        g_isFaceButtonDown = false;
+    }
+
+    void NotifyDialogOpen()
+    {
+        g_isDialogOpen = true;
+    }
+
+    void NotifyFaceButtonDown()
+    {
+        g_isFaceButtonDown = true;
+    }
+#endif
 }

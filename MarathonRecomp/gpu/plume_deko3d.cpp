@@ -258,6 +258,7 @@ extern std::atomic<uint64_t> g_switchCpuFrameUs, g_switchRenderWaitUs, g_switchM
 extern std::atomic<uint64_t> g_switchPhysicsStepUs, g_switchPhysicsSlowestStepUs, g_switchPhysicsMilliSubsteps;
 extern std::atomic<uint32_t> g_switchPhysicsSteps, g_switchPhysicsActiveIslands, g_switchPhysicsMostActiveIslands, g_switchPhysicsInactiveIslands;
 void SwitchPrintJobStats(uint32_t frames);
+void SwitchPrintPhaseStats(uint32_t frames);
 
 namespace plume
 {
@@ -439,10 +440,16 @@ namespace plume
             const uint64_t lastPresent = g_lastPresent;
             if (lastPresent != 0 && armTicksToNs(armGetSystemTick() - lastPresent) > HitchNs)
             {
-                // shortcut: 100 samples a hitch and 200 hitches a run, enough to name the cause; raise them for long loads.
+                // shortcut: 100 samples a hitch and 600 hitches a run, enough to name the cause; raise them for long loads.
                 s_hitch.reserve(100 * 48);
-                if (s_hitchCount < 200 && s_hitchSamples < 100)
+                if (s_hitchCount < 600 && s_hitchSamples < 100)
                     capture(s_hitch, s_hitchCount * 1000 + s_hitchSamples++);
+            }
+            else if (s_hitchSamples != 0 && s_hitchSamples < 3)
+            {
+                // Under ~30 ms: in a place that runs at 40 FPS every frame is one, and they used up the limit.
+                s_hitch.clear();
+                s_hitchSamples = 0;
             }
             else if (s_hitchSamples != 0)
             {
@@ -459,6 +466,7 @@ namespace plume
             if (!g_profileRequest.exchange(false))
                 continue;
 
+            static uint32_t s_profileCount = 0;
             g_switchProfileStatus = Samples / 100;
             g_gpuProfileRequest = true;
             uint64_t profileStart = armGetSystemTick();
@@ -466,17 +474,18 @@ namespace plume
             records.reserve(Samples * 48);
             for (uint32_t sample = 0; sample < Samples && armTicksToNs(armGetSystemTick() - profileStart) < 10000000000ull; sample++)
             {
-                capture(records, sample);
+                capture(records, s_profileCount * Samples + sample);
                 svcSleepThread(10000000);
                 g_switchProfileStatus = std::max(1, 10 - int(armTicksToNs(armGetSystemTick() - profileStart) / 1000000000));
             }
 
-            if (FILE *file = fopen("sdmc:/switch/MarathonRecomp/profile.bin", "wb"))
+            // Every profile of a run is kept, told apart by sample / 1000 (like hitches).
+            if (FILE *file = fopen("sdmc:/switch/MarathonRecomp/profile.bin", s_profileCount == 0 ? "wb" : "ab"))
             {
                 fwrite(records.data(), sizeof(Record), records.size(), file);
                 fclose(file);
             }
-            fprintf(stderr, "profile: %zu stacks written\n", records.size());
+            fprintf(stderr, "profile: %zu stacks written, number %u\n", records.size(), s_profileCount++);
             g_switchProfileStatus = -1;
             svcSleepThread(3000000000ull);
             g_switchProfileStatus = 0;
@@ -510,7 +519,9 @@ namespace plume
             if (++perfSeconds == 5)
             {
                 uint32_t frames = g_dkOpOut[DkOp_Present] - perfPresents;
-                double seconds = armTicksToNs(armGetSystemTick() - perfStart) / 1e9;
+                // Taken together with the frame count: printing to the card takes time, and frames keep coming.
+                const uint64_t perfEnd = armGetSystemTick();
+                double seconds = armTicksToNs(perfEnd - perfStart) / 1e9;
                 fprintf(stderr, "perf: %.1f fps; cpu %u gpu %u MHz; ms per frame in:", frames / seconds, g_clockMHz[0], g_clockMHz[1]);
                 for (int op = 0; op < DkOp_Count; op++)
                 {
@@ -534,10 +545,11 @@ namespace plume
                         double(g_switchPhysicsInactiveIslands.exchange(0)) / steps);
                 }
                 fputc('\n', stderr);
+                SwitchPrintPhaseStats(frames);
                 SwitchPrintJobStats(frames);
                 perfPresents += frames;
                 perfSeconds = 0;
-                perfStart = armGetSystemTick();
+                perfStart = perfEnd;
             }
 
             uint32_t presents = g_dkOpOut[DkOp_Present];

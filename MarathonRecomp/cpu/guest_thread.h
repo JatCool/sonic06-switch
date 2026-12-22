@@ -5,6 +5,10 @@
 
 #define CURRENT_THREAD_HANDLE uint32_t(-2)
 
+// KeTlsAlloc slots, in the block r13 points to (between the TEB and the stack).
+constexpr uint32_t GUEST_KE_TLS_OFFSET = 0xE90;
+constexpr uint32_t GUEST_KE_TLS_COUNT = 256;
+
 struct GuestThreadContext
 {
     PPCContext ppcContext{};

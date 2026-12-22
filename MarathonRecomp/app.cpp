@@ -261,6 +261,11 @@ void App_Run_PostUpdate(PPCRegister& r31)
         {
             pHidManager->BroadcastMessage<HID::MsgSetMouseCapture>(false);
         }
+
+#ifdef __SWITCH__
+        const auto pStageGame = pApp->GetGame();
+        HID::UpdateLayout(pStageGame && pStageGame->m_State == Sonicteam::GameImp::GameState_Stage && !isPaused);
+#endif
     }
 
     Video::EndCpuFrame();

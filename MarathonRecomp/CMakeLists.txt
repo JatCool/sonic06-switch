@@ -120,6 +120,8 @@ elseif (NINTENDO_SWITCH)
     set(MARATHON_RECOMP_OS_CXX_SOURCES
         "os/switch/boot_screen_switch.cpp"
         "os/switch/guest_math_switch.cpp"
+        "os/switch/havok_guard_switch.cpp"
+        "os/switch/heap_guard_switch.cpp"
         "os/switch/locale_switch.cpp"
         "os/switch/logger_switch.cpp"
         "os/switch/media_switch.cpp"
@@ -493,6 +495,10 @@ if (NINTENDO_SWITCH)
     target_link_libraries(MarathonRecomp PRIVATE deko3d z) # z: native inflate for the guest archive loader (guest_math_switch.cpp)
     # deko3d aborts on a failed dequeue without the reason; plume_deko3d.cpp logs and retries it.
     target_link_options(MarathonRecomp PRIVATE "-Wl,--wrap=nwindowDequeueBuffer" "-Wl,--wrap=nvGpuChannelGetErrorNotification" "-Wl,--wrap=nvGpuChannelGetErrorInfo" "-Wl,--wrap=threadStart")
+    # Hot functions side by side (they were spread over 30 MB). Made from a console profile by switch/scripts/section_order.pl;
+    # names that no longer exist are ignored.
+    target_link_options(MarathonRecomp PRIVATE "-Wl,--section-ordering-file=${CMAKE_SOURCE_DIR}/switch/section_order.ld")
+    set_property(TARGET MarathonRecomp APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/switch/section_order.ld")
     # imgui's default "open URL" helper forks and execs; neither exists on Switch.
     target_compile_definitions(MarathonRecomp PRIVATE IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
     set_source_files_properties("${MARATHON_RECOMP_THIRDPARTY_ROOT}/implot/implot.cpp" PROPERTIES
@@ -671,6 +677,10 @@ set(RESOURCES_OUTPUT_PATH "${PROJECT_SOURCE_DIR}/res")
 
 ## Miscellaneous ##
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/bc_diff/button_bc_diff.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/bc_diff/button_bc_diff.bin" ARRAY_NAME "g_button_bc_diff" COMPRESSION_TYPE "zstd")
+if (NINTENDO_SWITCH)
+    BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/bc_diff/button_bc_diff_switch.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/bc_diff/button_bc_diff_switch.bin" ARRAY_NAME "g_button_bc_diff_switch" COMPRESSION_TYPE "zstd")
+    BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/bc_diff/button_bc_diff_switch_gameplay.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/bc_diff/button_bc_diff_switch_gameplay.bin" ARRAY_NAME "g_button_bc_diff_switch_gameplay" COMPRESSION_TYPE "zstd")
+endif()
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/font/im_font_atlas.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/font/im_font_atlas.bin" ARRAY_NAME "g_im_font_atlas" COMPRESSION_TYPE "zstd")
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/font/im_font_atlas.dds" DEST_FILE "${RESOURCES_OUTPUT_PATH}/font/im_font_atlas.dds" ARRAY_NAME "g_im_font_atlas_texture" COMPRESSION_TYPE "zstd")
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/common/button_window.dds" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/common/button_window.dds" ARRAY_NAME "g_button_window" COMPRESSION_TYPE "zstd")

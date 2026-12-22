@@ -460,11 +460,22 @@ __libnx_exception_entry:
 
 #if defined(__SWITCH__)
 // See PPC_CALL_INDIRECT_FUNC in ppc_context.h: a call through a corrupt pointer is skipped and returns 0.
+void SwitchLogGuestMemory(uint8_t* base, const char* label, uint32_t place); // os/switch/heap_guard_switch.cpp
+void SwitchHostStack(uint32_t* frames, uint32_t count);
+
 extern "C" void PPCBadIndirectCall(PPCContext& ctx, uint32_t target)
 {
     static std::atomic<uint32_t> s_count;
     if (s_count++ < 16)
-        fprintf(stderr, "bad indirect call to 0x%08X skipped: r3 0x%08X r4 0x%08X r31 0x%08X\n", target, ctx.r3.u32, ctx.r4.u32, ctx.r31.u32);
+    {
+        uint32_t frames[12];
+        SwitchHostStack(frames, 12);
+        fprintf(stderr, "bad indirect call to 0x%08X skipped: r3 0x%08X r4 0x%08X r31 0x%08X, frames:", target, ctx.r3.u32, ctx.r4.u32, ctx.r31.u32);
+        for (const uint32_t frame : frames)
+            fprintf(stderr, " +0x%x", frame);
+        fputc('\n', stderr);
+        SwitchLogGuestMemory(g_memory.base, "bad object", ctx.r3.u32);
+    }
     ctx.r3.u64 = 0;
 }
 #endif
@@ -568,6 +579,12 @@ uint32_t Memory::GetVirtualUsage()
 {
     std::lock_guard lock(pageMutex);
     return committedPageCount * PPC_SMALL_PAGE_SIZE;
+}
+
+bool Memory::IsVirtualCommitted(uint32_t address)
+{
+    std::lock_guard lock(pageMutex);
+    return committedPages[(address - PPC_VIRTUAL_MEMORY_BEGIN) / PPC_SMALL_PAGE_SIZE];
 }
 
 uint32_t Memory::GetPhysicalUsage()

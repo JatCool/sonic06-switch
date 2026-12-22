@@ -232,6 +232,7 @@ static Profiler g_swapChainAcquireProfiler;
 #ifdef __SWITCH__
 // Per-frame sums for the perf line in plume_deko3d.cpp (microseconds): who limits the frame, without the profiler.
 std::atomic<uint64_t> g_switchCpuFrameUs, g_switchRenderWaitUs, g_switchMainGuestWaitUs;
+std::atomic<uint32_t> g_switchDraws;
 #endif
 
 static bool g_profilerVisible;
@@ -541,10 +542,13 @@ static void DestructTempResources()
             g_textureDescriptorSet->setTexture(texture->descriptorIndex, nullptr, {});
             g_textureDescriptorAllocator.free(texture->descriptorIndex);
 
-            if (texture->patchedTexture != nullptr)
+            for (const auto patched : { texture->patchedTexture.get(), texture->nintendoTexture.get(), texture->gameplayTexture.get() })
             {
-                g_textureDescriptorSet->setTexture(texture->patchedTexture->descriptorIndex, nullptr, {});
-                g_textureDescriptorAllocator.free(texture->patchedTexture->descriptorIndex);
+                if (patched != nullptr)
+                {
+                    g_textureDescriptorSet->setTexture(patched->descriptorIndex, nullptr, {});
+                    g_textureDescriptorAllocator.free(patched->descriptorIndex);
+                }
             }
 
             texture->~GuestTexture();
@@ -3996,6 +4000,9 @@ static bool FlushRenderStateForRenderThread()
         commandList->setIndexBuffer(&g_indexBufferView);
 
     g_dirtyStates = DirtyStates(false);
+#ifdef __SWITCH__
+    g_switchDraws.fetch_add(1, std::memory_order_relaxed);
+#endif
     return true;
 }
 

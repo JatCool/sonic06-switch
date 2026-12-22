@@ -110,6 +110,26 @@ namespace HID
             m_State.wButtons |= translate(SDL_GAMEPAD_BUTTON_WEST, XAMINPUT_GAMEPAD_X);
             m_State.wButtons |= translate(SDL_GAMEPAD_BUTTON_NORTH, XAMINPUT_GAMEPAD_Y);
 
+#ifdef __SWITCH__
+            // SDL reports these by label here, so swapping A with B and X with Y gives the Xbox positions.
+            constexpr auto AB = XAMINPUT_GAMEPAD_A | XAMINPUT_GAMEPAD_B;
+            constexpr auto XY = XAMINPUT_GAMEPAD_X | XAMINPUT_GAMEPAD_Y;
+
+            if (m_State.wButtons & (AB | XY))
+                HID::NotifyFaceButtonDown();
+
+            if (HID::IsGameplayLayout())
+            {
+                const uint32_t buttons = m_State.wButtons;
+
+                m_State.wButtons = (buttons & ~(AB | XY)) |
+                    ((buttons & XAMINPUT_GAMEPAD_A) ? XAMINPUT_GAMEPAD_B : 0) |
+                    ((buttons & XAMINPUT_GAMEPAD_B) ? XAMINPUT_GAMEPAD_A : 0) |
+                    ((buttons & XAMINPUT_GAMEPAD_X) ? XAMINPUT_GAMEPAD_Y : 0) |
+                    ((buttons & XAMINPUT_GAMEPAD_Y) ? XAMINPUT_GAMEPAD_X : 0);
+            }
+#endif
+
             m_LastState = m_State;
 
             return m_State;

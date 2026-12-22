@@ -65,12 +65,12 @@ static void SWITCH_JoystickQuit(void) {}
 
 static bool SWITCH_JoystickGetGamepadMapping(int device_index, SDL_GamepadMapping *out)
 {
-    // Positional like SDL's other Nintendo drivers: SDL south/east/west/north = Switch B/A/Y/X.
+    // By label, not position: the game's Xbox A/B/X/Y are the Switch buttons of the same letter (A accepts, B goes back).
     *out = (SDL_GamepadMapping){
-        .a = { EMappingKind_Button, 1 },
-        .b = { EMappingKind_Button, 0 },
-        .x = { EMappingKind_Button, 3 },
-        .y = { EMappingKind_Button, 2 },
+        .a = { EMappingKind_Button, 0 },
+        .b = { EMappingKind_Button, 1 },
+        .x = { EMappingKind_Button, 2 },
+        .y = { EMappingKind_Button, 3 },
         .back = { EMappingKind_Button, 11 },
         .guide = { EMappingKind_None, 255 },
         .start = { EMappingKind_Button, 10 },

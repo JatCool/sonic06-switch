@@ -11,6 +11,7 @@ reserved_as_local = @XENON_RECOMP_OPTIMIZE@
 cr_as_local = @XENON_RECOMP_OPTIMIZE@
 non_argument_as_local = @XENON_RECOMP_OPTIMIZE@
 non_volatile_as_local = @XENON_RECOMP_OPTIMIZE@
+relaxed_memory = @XENON_RECOMP_OPTIMIZE@
 
 restgprlr_14_address = 0x826de8e0
 savegprlr_14_address = 0x826de890

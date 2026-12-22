@@ -1798,11 +1798,20 @@ PPC_FUNC_IMPL(__imp__sub_82507E68);
 PPC_FUNC(sub_82507E68)
 {
     const auto pMessageWindowTask = reinterpret_cast<Sonicteam::MessageWindowTask*>(base + ctx.r3.u32);
+#ifdef __SWITCH__
+    const auto task = ctx.r3.u32;
+#endif
 
     SetTextEntityModifier(pMessageWindowTask->m_Field90.get(), CSD_ALIGN_BOTTOM);
     SetTextEntityModifier(pMessageWindowTask->m_Field98.get(), CSD_ALIGN_BOTTOM);
 
     __imp__sub_82507E68(ctx, base);
+
+#ifdef __SWITCH__
+    // States up to 6 show the text and wait for a button.
+    if (PPC_LOAD_U32(task + 0x60) <= 6)
+        HID::NotifyDialogOpen();
+#endif
 }
 
 // Sonicteam::TextFontPicture::LoadResource

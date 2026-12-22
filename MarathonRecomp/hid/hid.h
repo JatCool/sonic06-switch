@@ -12,4 +12,12 @@ namespace HID
     bool GetCapabilities(uint32_t in_userIndex, XAMINPUT_CAPABILITIES* out_pCapabilities);
 
     bool IsInputAllowed();
+
+#ifdef __SWITCH__
+    // Face buttons go by position (as on an Xbox pad) in gameplay and by label (A accepts, B cancels) in menus.
+    bool IsGameplayLayout();
+    void UpdateLayout(bool in_isGameplay); // Once a frame.
+    void NotifyDialogOpen();               // Every frame a game window waits for a choice.
+    void NotifyFaceButtonDown();
+#endif
 }

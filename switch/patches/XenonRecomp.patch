@@ -1,8 +1,8 @@
 diff --git a/XenonRecomp/recompiler.cpp b/XenonRecomp/recompiler.cpp
-index fe55dd0..314d300 100644
+index fe55dd0..8226def 100644
 --- a/XenonRecomp/recompiler.cpp
 +++ b/XenonRecomp/recompiler.cpp
-@@ -2443,7 +2443,35 @@ bool Recompiler::Recompile(
+@@ -2443,7 +2443,221 @@ bool Recompiler::Recompile(
      return true;
  }
  
@@ -34,11 +34,284 @@ index fe55dd0..314d300 100644
 +    return RecompileFunction(fn);
 +}
 +
++// With relaxed_memory only these loads are read every time (PPC_POLL): the ones a loop repeats from an address that does not
++// change in it, which is how the game waits for another thread. The compiler could read them once and spin forever.
++// A register counts as changing only if every write to it in the loop is a load or depends on a changing register.
++static std::unordered_set<size_t> FindPolledLoads(const uint32_t* data, size_t base, size_t end, const std::vector<std::pair<size_t, size_t>>& loops, bool& hasReservation)
++{
++    enum class Kind { Other, Load, Alu, Bad };
++    struct Decoded
++    {
++        Kind kind = Kind::Other;
++        int dest = -1, dest2 = -1;       // GPRs written; dest2 only by Bad
++        int src[2] = { -1, -1 };         // GPR sources; the address registers of a load
++        int update = -1;                 // address register written back (always changing)
++    };
++
++    const size_t count = (end - base) / 4;
++    std::vector<Decoded> code(count);
++
++    for (size_t i = 0; i < count; i++)
++    {
++        const uint32_t instruction = ByteSwap(data[i]);
++        const uint32_t op = instruction >> 26;
++        const int d = (instruction >> 21) & 31, a = (instruction >> 16) & 31, b = (instruction >> 11) & 31;
++        auto& out = code[i];
++
++        const auto load = [&](bool gpr, bool indexed, bool update)
++        {
++            out.kind = Kind::Load;
++            out.dest = gpr ? d : -1;
++            out.src[0] = a != 0 ? a : -1;
++            out.src[1] = indexed ? b : -1;
++            out.update = update ? a : -1;
++        };
++        const auto alu = [&](int dest, int src0, int src1)
++        {
++            out.kind = Kind::Alu;
++            out.dest = dest;
++            out.src[0] = src0;
++            out.src[1] = src1;
++        };
++
++        switch (op)
++        {
++        case 7: case 8: case 12: case 13: // mulli, subfic, addic
++            alu(d, a, -1);
++            break;
++        case 14: case 15: // addi, addis: r0 means zero
++            alu(d, a != 0 ? a : -1, -1);
++            break;
++        case 20: // rlwimi keeps bits of the destination
++            alu(a, d, a);
++            break;
++        case 21: case 24: case 25: case 26: case 27: case 28: case 29: case 30:
++            alu(a, d, -1);
++            break;
++        case 23:
++            alu(a, d, b);
++            break;
++        case 32: case 34: case 40: case 42:
++            load(true, false, false);
++            break;
++        case 33: case 35: case 41: case 43:
++            load(true, false, true);
++            break;
++        case 48: case 50:
++            load(false, false, false);
++            break;
++        case 49: case 51:
++            load(false, false, true);
++            break;
++        case 58: // ld, ldu, lwa
++            load(true, false, (instruction & 3) == 1);
++            break;
++        case 37: case 39: case 45: case 53: case 55: // stores with update
++            out.update = a;
++            break;
++        case 62:
++            if ((instruction & 3) == 1)
++                out.update = a;
++            break;
++        case 46: // lmw
++            out.kind = Kind::Bad;
++            break;
++        case 31:
++        {
++            switch ((instruction >> 1) & 0x3FF)
++            {
++            case 23: case 87: case 279: case 343: case 21: case 341: case 534: case 532: case 790:
++                load(true, true, false);
++                break;
++            case 55: case 119: case 311: case 375: case 53: case 373:
++                load(true, true, true);
++                break;
++            case 535: case 599:
++                load(false, true, false);
++                break;
++            case 567: case 631:
++                load(false, true, true);
++                break;
++            case 20: case 84: // lwarx, ldarx
++                hasReservation = true;
++                break;
++            case 266: case 10: case 138: case 40: case 8: case 136: case 235: case 233: // add*, subf*, mull*
++                alu(d, a, b);
++                break;
++            case 104: case 202: case 234: // neg, addze, addme
++                alu(d, a, -1);
++                break;
++            case 444: case 28: case 316: case 60: case 124: case 412: case 24: case 536: case 792: case 27: case 539: case 794:
++                alu(a, d, b);
++                break;
++            case 824: case 26: case 58: case 922: case 954: case 986: case 826: case 827: // srawi, cntlz*, exts*, sradi
++                alu(a, d, -1);
++                break;
++            case 151: case 215: case 407: case 149: case 663: case 727: case 983: // stores
++            case 0: case 32: case 4: case 68: case 467: case 144: // cmp, cmpl, tw, td, mtspr, mtcrf
++            case 103: case 359: case 519: case 551: case 7: case 39: case 71: // vector loads
++            case 231: case 487: case 647: case 679: case 135: case 167: case 199: // vector stores
++            case 86: case 54: case 278: case 246: case 1014: // cache hints
++                break;
++            default:
++                out.kind = Kind::Bad;
++                out.dest = d;
++                out.dest2 = a;
++                break;
++            }
++            break;
++        }
++        }
++    }
++
++    std::unordered_set<size_t> result;
++
++    for (const auto& [first, last] : loops)
++    {
++        const size_t begin = (first - base) / 4, finish = (last - base) / 4 + 1;
++        uint32_t changing = 0;
++
++        for (bool progress = true; progress;)
++        {
++            uint32_t written = 0, bad = 0;
++
++            for (size_t i = begin; i < finish; i++)
++            {
++                const auto& in = code[i];
++
++                if (in.update >= 0)
++                    written |= 1u << in.update;
++
++                if (in.kind == Kind::Bad)
++                {
++                    bad |= in.dest >= 0 ? (1u << in.dest) | (1u << in.dest2) : ~0u;
++                }
++                else if (in.dest >= 0)
++                {
++                    written |= 1u << in.dest;
++
++                    bool ok = in.kind == Kind::Load;
++                    for (const int src : in.src)
++                        ok |= src >= 0 && (src == in.dest || (changing >> src) & 1);
++                    if (!ok)
++                        bad |= 1u << in.dest;
++                }
++            }
++
++            const uint32_t next = written & ~bad;
++            progress = next != changing;
++            changing |= next;
++            if (changing != next)
++                break;
++        }
++
++        for (size_t i = begin; i < finish; i++)
++        {
++            const auto& in = code[i];
++            // The guest stack (r1) is never used to signal another thread without a call.
++            if (in.kind != Kind::Load || (in.src[0] == 1 && in.src[1] < 0))
++                continue;
++
++            if (!((in.src[0] >= 0 && (changing >> in.src[0]) & 1) || (in.src[1] >= 0 && (changing >> in.src[1]) & 1)))
++                result.emplace(base + i * 4);
++        }
++    }
++
++    return result;
++}
++
 +bool Recompiler::RecompileFunction(const Function& fn)
  {
      auto base = fn.base;
      auto end = base + fn.size;
-@@ -2663,6 +2691,11 @@ bool Recompiler::Recompile(const Function& fn)
+@@ -2531,6 +2745,46 @@ bool Recompiler::Recompile(const Function& fn)
+         }
+     }
+ 
++    bool relaxedMemory = config.relaxedMemory;
++    std::unordered_set<size_t> polledLoads;
++    if (relaxedMemory)
++    {
++        std::vector<std::pair<size_t, size_t>> loops;
++        const auto addLoop = [&](size_t from, size_t to)
++        {
++            if (to <= from && to >= base)
++                loops.emplace_back(to, from);
++        };
++
++        for (size_t addr = base; addr < end; addr += 4)
++        {
++            const uint32_t instruction = ByteSwap(data[(addr - base) / 4]);
++            const size_t op = PPC_OP(instruction);
++            if (!PPC_BL(instruction) && (op == PPC_OP_B || op == PPC_OP_BC))
++                addLoop(addr, addr + (op == PPC_OP_B ? PPC_BI(instruction) : PPC_BD(instruction)));
++
++            if (auto table = config.switchTables.find(addr); table != config.switchTables.end())
++            {
++                for (auto label : table->second.labels)
++                    addLoop(addr, label);
++            }
++
++            if (auto hook = config.midAsmHooks.find(addr); hook != config.midAsmHooks.end())
++            {
++                for (size_t target : { hook->second.jumpAddress, hook->second.jumpAddressOnTrue, hook->second.jumpAddressOnFalse })
++                {
++                    if (target != 0)
++                        addLoop(addr, target);
++                }
++            }
++        }
++
++        bool hasReservation = false;
++        polledLoads = FindPolledLoads(data, base, end, loops, hasReservation);
++        if (hasReservation)
++            relaxedMemory = false;
++    }
++
+     auto symbol = image.symbols.find(fn.base);
+     std::string name;
+     if (symbol != image.symbols.end())
+@@ -2588,11 +2842,39 @@ bool Recompiler::Recompile(const Function& fn)
+             if (insn.opcode->id == PPC_INST_BCTR && (*(data - 1) == 0x07008038 || *(data - 1) == 0x00000060) && switchTable == config.switchTables.end())
+                 fmt::println("Found a switch jump table at {:X} with no switch table entry present", base);
+ 
++            const size_t codeStart = out.size();
+             if (!Recompile(fn, base, insn, data, switchTable, localVariables, csrState))
+             {
+                 fmt::println("Unrecognized instruction at 0x{:X}: {}", base, insn.opcode->name);
+                 allRecompiled = false;
+             }
++
++            if (config.relaxedMemory && (insn.opcode->id == PPC_INST_SYNC || insn.opcode->id == PPC_INST_LWSYNC ||
++                insn.opcode->id == PPC_INST_EIEIO || insn.opcode->id == PPC_INST_DB16CYC))
++            {
++                println("\tPPC_BARRIER();");
++            }
++
++            if (relaxedMemory)
++            {
++                const std::string_view prefix = polledLoads.count(base) != 0 ? "POLLED_" : "RELAXED_";
++                // PPC_MM_STORE_* does not match, so device registers keep volatile.
++                for (const std::string_view access : { "PPC_LOAD_U", "PPC_STORE_U" })
++                {
++                    for (size_t pos = codeStart; (pos = out.find(access, pos)) != std::string::npos; pos += access.size() + prefix.size())
++                    {
++                        out.insert(pos + 4, prefix);
++
++                        // See PPC_RELAXED_LOAD_U8 in ppc_context.h.
++                        const size_t open = out.find('(', pos), close = out.find_first_of(",)", open);
++                        if (std::count(out.begin() + open, out.begin() + close, 'u') > 1) // two registers: "a.u32 + b.u32"
++                        {
++                            out.insert(close, ")");
++                            out.insert(open, "(");
++                        }
++                    }
++                }
++            }
+         }
+ 
+         base += 4;
+@@ -2663,6 +2945,11 @@ bool Recompiler::Recompile(const Function& fn)
  
  void Recompiler::Recompile(const std::filesystem::path& headerFilePath)
  {
@@ -50,7 +323,7 @@ index fe55dd0..314d300 100644
      out.reserve(10 * 1024 * 1024);
  
      {
-@@ -2723,6 +2756,8 @@ void Recompiler::Recompile(const std::filesystem::path& headerFilePath)
+@@ -2723,6 +3010,8 @@ void Recompiler::Recompile(const std::filesystem::path& headerFilePath)
          SaveCurrentOutData("ppc_config.h");
      }
  
@@ -72,10 +345,18 @@ index 8242db5..e9943b9 100644
      void Recompile(const std::filesystem::path& headerFilePath);
  
 diff --git a/XenonRecomp/recompiler_config.cpp b/XenonRecomp/recompiler_config.cpp
-index 5fb35a3..836b213 100644
+index 5fb35a3..fa311c5 100644
 --- a/XenonRecomp/recompiler_config.cpp
 +++ b/XenonRecomp/recompiler_config.cpp
-@@ -58,6 +58,12 @@ void RecompilerConfig::Load(const std::string_view& configFilePath)
+@@ -26,6 +26,7 @@ void RecompilerConfig::Load(const std::string_view& configFilePath)
+         crRegistersAsLocalVariables = main["cr_as_local"].value_or(false);
+         nonArgumentRegistersAsLocalVariables = main["non_argument_as_local"].value_or(false);
+         nonVolatileRegistersAsLocalVariables = main["non_volatile_as_local"].value_or(false);
++        relaxedMemory = main["relaxed_memory"].value_or(false);
+ 
+         restGpr14Address = main["restgprlr_14_address"].value_or(0u);
+         saveGpr14Address = main["savegprlr_14_address"].value_or(0u);
+@@ -58,6 +59,12 @@ void RecompilerConfig::Load(const std::string_view& configFilePath)
              }
          }
  
@@ -89,22 +370,50 @@ index 5fb35a3..836b213 100644
          {
              for (auto& instr : *invalidArray)
 diff --git a/XenonRecomp/recompiler_config.h b/XenonRecomp/recompiler_config.h
-index 534e503..777285f 100644
+index 534e503..b670353 100644
 --- a/XenonRecomp/recompiler_config.h
 +++ b/XenonRecomp/recompiler_config.h
-@@ -39,6 +39,7 @@ struct RecompilerConfig
+@@ -39,6 +39,8 @@ struct RecompilerConfig
      bool crRegistersAsLocalVariables = false;
      bool nonArgumentRegistersAsLocalVariables = false;
      bool nonVolatileRegistersAsLocalVariables = false;
++    bool relaxedMemory = false; // guest memory accesses without volatile, see FindPolledLoads
 +    std::unordered_set<uint32_t> unoptimizedFunctions; // break the ABI: every register stays in the context
      uint32_t restGpr14Address = 0;
      uint32_t saveGpr14Address = 0;
      uint32_t restFpr14Address = 0;
 diff --git a/XenonUtils/ppc_context.h b/XenonUtils/ppc_context.h
-index c81db43..81a6c86 100644
+index c81db43..e6755ba 100644
 --- a/XenonUtils/ppc_context.h
 +++ b/XenonUtils/ppc_context.h
-@@ -110,6 +110,16 @@
+@@ -84,6 +84,26 @@
+ #define PPC_STORE_U64(x, y) *(volatile uint64_t*)(base + (x)) = __builtin_bswap64(y)
+ #endif
+ 
++// Accesses the compiler may merge, move and keep in registers (relaxed_memory in the recompiler config).
++// x is not parenthesized on purpose: "reg.u32 + offset" is added to base in 64 bits, so the compiler sees that
++// different offsets do not overlap. A sum of two registers has to wrap at 32 bits: the recompiler puts it in parentheses.
++#define PPC_RELAXED_LOAD_U8(x) *(uint8_t*)(base + x)
++#define PPC_RELAXED_LOAD_U16(x) __builtin_bswap16(*(uint16_t*)(base + x))
++#define PPC_RELAXED_LOAD_U32(x) __builtin_bswap32(*(uint32_t*)(base + x))
++#define PPC_RELAXED_LOAD_U64(x) __builtin_bswap64(*(uint64_t*)(base + x))
++#define PPC_RELAXED_STORE_U8(x, y) *(uint8_t*)(base + x) = (y)
++#define PPC_RELAXED_STORE_U16(x, y) *(uint16_t*)(base + x) = __builtin_bswap16(y)
++#define PPC_RELAXED_STORE_U32(x, y) *(uint32_t*)(base + x) = __builtin_bswap32(y)
++#define PPC_RELAXED_STORE_U64(x, y) *(uint64_t*)(base + x) = __builtin_bswap64(y)
++// Reads memory every time, like volatile, for loops that wait on another thread. A single volatile access makes GCC
++// ignore __restrict on ctx in the whole function, so the empty asm says "this location may have changed" instead.
++#define PPC_POLL(type, x) (*({ type* ppcPoll = (type*)(base + x); __asm__ __volatile__("" : "+m"(*ppcPoll)); ppcPoll; }))
++#define PPC_POLLED_LOAD_U8(x) PPC_POLL(uint8_t, x)
++#define PPC_POLLED_LOAD_U16(x) __builtin_bswap16(PPC_POLL(uint16_t, x))
++#define PPC_POLLED_LOAD_U32(x) __builtin_bswap32(PPC_POLL(uint32_t, x))
++#define PPC_POLLED_LOAD_U64(x) __builtin_bswap64(PPC_POLL(uint64_t, x))
++#define PPC_BARRIER() __atomic_thread_fence(__ATOMIC_SEQ_CST)
++
+ // MMIO Store handling is completely reliant on being preeceded by eieio.
+ // TODO: Verify if that's always the case.
+ #ifndef PPC_MM_STORE_U8
+@@ -110,6 +130,16 @@
  
  #define PPC_LOOKUP_FUNC(x, y) *(PPCFunc**)(x + PPC_IMAGE_BASE + PPC_IMAGE_SIZE + (uint64_t(uint32_t(y) - PPC_CODE_BASE) * 2))
  
@@ -121,20 +430,22 @@ index c81db43..81a6c86 100644
  #ifndef PPC_CALL_INDIRECT_FUNC
  #define PPC_CALL_INDIRECT_FUNC(x) (PPC_LOOKUP_FUNC(base, x))(ctx, base)
  #endif
-@@ -293,6 +303,12 @@ struct PPCFPSCRRegister
+@@ -281,6 +311,14 @@ struct PPCFPSCRRegister
          setcsr(csr);
      }
  
 +#if defined(__SWITCH__)
 +    // shortcut: on the Switch's A57 every FPCR write stalls the pipeline, and mixed VMX/FPU code (the physics solver)
-+    // switches tens of times per call. VMX denormals are no longer flushed to zero; restore if physics misbehaves.
++    // switches tens of times per call. VMX denormals are flushed only inside the Havok step (physics_perf_switch.cpp).
 +    inline void enableFlushMode() noexcept { }
 +    inline void disableFlushMode() noexcept { }
++    inline void enableFlushModeUnconditional() noexcept { }
++    inline void disableFlushModeUnconditional() noexcept { }
 +#else
-     inline void enableFlushMode() noexcept
+     inline void enableFlushModeUnconditional() noexcept
      {
-         if ((csr & FlushMask) != FlushMask) [[unlikely]]
-@@ -310,6 +326,7 @@ struct PPCFPSCRRegister
+         csr |= FlushMask;
+@@ -310,6 +348,7 @@ struct PPCFPSCRRegister
              setcsr(csr);
          }
      }
@@ -142,7 +453,7 @@ index c81db43..81a6c86 100644
  };
  
  struct alignas(0x40) PPCContext
-@@ -755,6 +772,11 @@ inline simde__m128 simde_mm_vminfp(simde__m128 a, simde__m128 b)
+@@ -755,6 +794,11 @@ inline simde__m128 simde_mm_vminfp(simde__m128 a, simde__m128 b)
  template <bool Subtract>
  inline simde__m128 simde_mm_vmaddsubfp(simde__m128 a, simde__m128 b, simde__m128 c)
  {
@@ -154,7 +465,7 @@ index c81db43..81a6c86 100644
      // Improve precision of intermediates by performing in double-precision and then rounding to single
      const simde__m256d aPd = simde_mm256_cvtps_pd(a);
      const simde__m256d bPd = simde_mm256_cvtps_pd(b);
-@@ -862,9 +884,141 @@ inline uint32_t PPCVmxDotProduct(const uint32_t* a, const uint32_t* b, uint32_t
+@@ -862,9 +906,141 @@ inline uint32_t PPCVmxDotProduct(const uint32_t* a, const uint32_t* b, uint32_t
      return PPCVmxDotProductPack(acc, ref, top);
  }
  
