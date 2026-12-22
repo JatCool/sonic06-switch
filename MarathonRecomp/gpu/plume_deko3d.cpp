@@ -25,6 +25,7 @@
 #include <atomic>
 #include <mutex>
 #include <vector>
+#include <user/config.h>
 #include <utils/atomic_wait.h>
 
 // kernel/memory.cpp: closes the boot text console that owns the window until the swap chain exists.
@@ -390,6 +391,15 @@ namespace plume
     // Frames that take too long are recorded the same way without asking, into hitches.bin: sample = hitch * 1000 + n.
     static std::atomic<bool> g_profileRequest;
 
+    static bool DiagnosticsEnabled()
+    {
+#ifdef MARATHON_SWITCH_PGO_GENERATE
+        return true; // the profile of this build is written by the same buttons
+#else
+        return Config::Diagnostics;
+#endif
+    }
+
     static std::atomic<bool> g_gpuProfileRequest; // the next frame's command list times every draw (see profileMark)
 
 #ifdef MARATHON_SWITCH_PGO_GENERATE
@@ -527,12 +537,13 @@ namespace plume
             svcSleepThread(1000000000ull);
 
             padUpdate(&pad);
+            const u64 buttons = DiagnosticsEnabled() ? padGetButtons(&pad) : 0;
             const u64 combo = HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_L | HidNpadButton_R;
-            if ((padGetButtons(&pad) & combo) == combo)
+            if ((buttons & combo) == combo)
                 g_profileRequest = true;
 
             const u64 diagCombo = HidNpadButton_ZL | HidNpadButton_ZR | HidNpadButton_StickR;
-            if ((padGetButtons(&pad) & diagCombo) == diagCombo)
+            if ((buttons & diagCombo) == diagCombo)
                 g_switchDiagRequest = true;
 
             SwitchFlushLog();
@@ -620,6 +631,9 @@ namespace plume
             threadStart(&s_thread);
         else
             fprintf(stderr, "watchdog: thread not created\n");
+
+        if (!DiagnosticsEnabled())
+            return;
 
         // Above the main thread's priority and on another core, or it would only ever see that thread asleep.
         static Thread s_profiler;

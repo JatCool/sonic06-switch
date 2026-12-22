@@ -395,7 +395,7 @@ elseif (APPLE)
     endif()
 elseif (NINTENDO_SWITCH)
     # Version of the Switch edition, shown by the homebrew menu; res/version.txt is upstream's.
-    set(SWITCH_NACP_VERSION "v1.0.0")
+    set(SWITCH_NACP_VERSION "v1.0.1")
 
     add_executable(MarathonRecomp ${MARATHON_RECOMP_CXX_SOURCES})
 
