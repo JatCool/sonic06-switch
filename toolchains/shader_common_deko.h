@@ -10,14 +10,14 @@
 #define SPEC_CONSTANT_ALPHA_TEST        (1 << 1)
 
 #if defined(UNLEASHED_RECOMP) || defined(MARATHON_RECOMP)
-    #define SPEC_CONSTANT_ALPHA_TO_COVERAGE (1 << 3)
+    #define SPEC_CONSTANT_ALPHA_TO_COVERAGE 0 // deko3d: no MSAA, so never on; 0 removes its code from every pixel shader
     #define SPEC_CONSTANT_REVERSE_Z         (1 << 4)
 #endif
 
 #if defined(UNLEASHED_RECOMP)
     #define SPEC_CONSTANT_BICUBIC_GI_FILTER (1 << 2)
 #elif defined(MARATHON_RECOMP)
-    #define SPEC_CONSTANT_CONDITIONAL_RENDERING (1 << 5)
+    #define SPEC_CONSTANT_CONDITIONAL_RENDERING 0 // deko3d: off, see SetConditionalRendering in video.cpp
 #endif
 
 #if defined(__air__) || !defined(__cplusplus) || defined(__INTELLISENSE__)
@@ -110,82 +110,22 @@ uint g_SpecConstants() { return g_SpecConstantsValue; }
 
 #endif
 
+// deko3d: the console's cube instruction picks a face and its coordinates, the shader divides them by the major axis,
+// and the fetch turns them back into a direction. The GPU samples by direction, so keep it: "cube" returns only its
+// number in place of the face. switch/analysis/shaders60 checks that no shader does anything else with the result.
+static float3 g_CubeDirections[8];
+static uint g_CubeCount = 0;
+
 float4 cube(float4 value)
 {
-    float3 src = value.zwx;
-    float3 abs_src = abs(src);
-
-    float sc, tc, ma, id;
-
-    if (abs_src.z >= abs_src.x && abs_src.z >= abs_src.y)
-    {
-        // Z major axis
-        tc = -src.y;
-        sc = src.z < 0.0 ? -src.x : src.x;
-        ma = 2.0 * src.z;
-        id = src.z < 0.0 ? 5.0 : 4.0;
-    }
-    else if (abs_src.y >= abs_src.x)
-    {
-        // Y major axis
-        tc = src.y < 0.0 ? -src.z : src.z;
-        sc = src.x;
-        ma = 2.0 * src.y;
-        id = src.y < 0.0 ? 3.0 : 2.0;
-    }
-    else
-    {
-        // X major axis
-        tc = -src.y;
-        sc = src.x < 0.0 ? src.z : -src.z;
-        ma = 2.0 * src.x;
-        id = src.x < 0.0 ? 1.0 : 0.0;
-    }
-
-    // Return as per Xbox 360 cube instruction output format:
-    // x = t coordinate
-    // y = s coordinate
-    // z = 2 * major axis
-    // w = face ID
-    return float4(tc, sc, ma, id);
+    uint index = g_CubeCount++;
+    g_CubeDirections[index] = value.zwx;
+    return float4(0.0, 0.0, 1.0, index);
 }
 
 float3 cubeDir(float3 texCoord)
 {
-    // Move from 1...2 to -1...1
-    float sc = (texCoord.x * 2.0) - 3.0;
-    float tc = (texCoord.y * 2.0) - 3.0;
-
-    uint face = uint(clamp(texCoord.z, 0.0, 5.0));
-
-    // Split face into axis and sign
-    uint axis = face >> 1;
-    uint neg = face & 1;
-
-    float3 dir;
-
-    switch(axis)
-    {
-    case 0: // X major axis
-        dir.y = -tc;
-        dir.z = neg ? sc : -sc;
-        dir.x = neg ? -1.0 : 1.0;
-        break;
-
-    case 1: // Y major axis
-        dir.x = sc;
-        dir.z = neg ? -tc : tc;
-        dir.y = neg ? -1.0 : 1.0;
-        break;
-
-    default: // Z major axis
-        dir.x = neg ? -sc : sc;
-        dir.y = -tc;
-        dir.z = neg ? -1.0 : 1.0;
-        break;
-    }
-
-    return dir;
+    return g_CubeDirections[uint(texCoord.z)];
 }
 
 #ifdef __air__

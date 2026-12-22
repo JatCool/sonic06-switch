@@ -147,6 +147,7 @@ GuestSurface* CreateSurface(uint32_t width, uint32_t height, uint32_t format, ui
 
 void DestructResource(GuestResource* resource)
 {
+    SubmitMainThreadCommands();
     g_renderQueue.enqueue(RenderCommands::DestructResource { resource });
 }
 
@@ -181,6 +182,7 @@ static void UnlockTextureRect(GuestTexture* texture)
 {
     assert(HostThread::GetCurrentID() == g_mainThreadId);
 
+    SubmitMainThreadCommands();
     g_renderQueue.enqueue(RenderCommands::UnlockTextureRect { texture });
 }
 
@@ -215,22 +217,22 @@ static GuestBuffer* CreateIndexBuffer(uint32_t length, uint32_t, uint32_t format
     return buffer;
 }
 
+// Bytes of the buffer that the game filled: the rest is not drawn, so it need not be uploaded.
+static thread_local uint32_t t_filledSize = UINT32_MAX;
+
 template<typename T>
 static void UnlockBuffer(GuestBuffer* buffer)
 {
     if (buffer->lockedReadOnly)
         return;
 
-    auto copyBuffer = [&](T* dest)
+    auto copyBuffer = [&](T* __restrict dest)
     {
-        auto src = static_cast<const T*>(buffer->mappedMemory);
+        const T* __restrict src = static_cast<const T*>(buffer->mappedMemory);
+        const size_t count = (size_t(std::min(buffer->dataSize, t_filledSize)) + sizeof(T) - 1) / sizeof(T);
 
-        for (size_t i = 0; i < buffer->dataSize; i += sizeof(T))
-        {
-            *dest = ByteSwap(*src);
-            ++dest;
-            ++src;
-        }
+        for (size_t i = 0; i < count; i++)
+            dest[i] = ByteSwap(src[i]);
     };
 
     if (Video::GetRenderDevice()->getCapabilities().gpuUploadHeap)
@@ -355,6 +357,18 @@ GUEST_FUNCTION_HOOK(sub_8253B5D0, LockVertexBuffer);
 GUEST_FUNCTION_HOOK(sub_8253B6F0, LockIndexBuffer);
 
 GUEST_FUNCTION_HOOK(sub_8253B630, UnlockVertexBuffer);
+
+#ifdef __SWITCH__
+// Particles: unlock the vertex buffer of the frame (16384 vertices), of which +140 bytes were filled (sub_8265DFF8).
+PPC_FUNC_IMPL(__imp__sub_8265E718);
+PPC_FUNC(sub_8265E718)
+{
+    t_filledSize = PPC_LOAD_U32(ctx.r3.u32 + 140);
+    __imp__sub_8265E718(ctx, base);
+    t_filledSize = UINT32_MAX;
+}
+#endif
+
 GUEST_FUNCTION_HOOK(sub_8253B750, UnlockIndexBuffer);
 
 GUEST_FUNCTION_HOOK(sub_8253B508, CreateVertexBuffer);

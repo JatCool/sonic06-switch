@@ -50,6 +50,9 @@ if (NINTENDO_SWITCH)
     if (MARATHON_SWITCH_FAST_VMSUM)
         add_compile_definitions(PPC_VMX_FAST_DOT)
     endif()
+    # "use": the compiler optimizes the game's code by switch/pgo.tar.xz, the counts of a played game.
+    # "generate": a slow build that counts every branch of the game's code and saves pgo.bin on ZL+ZR+L+R (docs/SWITCH_HANDOFF.md).
+    set(MARATHON_SWITCH_PGO "use" CACHE STRING "Switch: profile of the game's code for the compiler: off, generate, use")
     # GCC-only error clang doesn't have: members named like their type (e.g. `Foo Foo;`) in game headers.
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-changes-meaning>)
     # POSIX headers newlib lacks (sys/mman.h).

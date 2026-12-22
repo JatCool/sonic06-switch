@@ -242,6 +242,8 @@ static void PrintStep(const char* name, const StepTimes& step, uint64_t count)
 }
 
 void SwitchTakeWalkStats(uint32_t& walked, uint32_t& foretold); // guest_math_switch.cpp
+void SwitchSceneObjects(uint32_t& objects, uint32_t& most, uint32_t& listed); // scene_limits_switch.cpp
+void SwitchBridgeHits(uint32_t& broken, uint32_t& ignored); // bridge_switch.cpp
 
 // Called with the perf line: the "phases" line, then resets.
 void SwitchPrintPhaseStats(uint32_t frames)
@@ -255,12 +257,17 @@ void SwitchPrintPhaseStats(uint32_t frames)
     const uint32_t draws = g_switchDraws.exchange(0);
     uint32_t walked, foretold;
     SwitchTakeWalkStats(walked, foretold);
+    uint32_t objects, mostObjects, listed;
+    SwitchSceneObjects(objects, mostObjects, listed);
+    uint32_t bridgeBroken, bridgeIgnored;
+    SwitchBridgeHits(bridgeBroken, bridgeIgnored);
     if (!frames)
         return;
 
-    fprintf(stderr, "phases: main per frame: modes %.1f (of it waiting %.1f) tasks %.1f (of it waiting %.1f) ms, draws %u, long lists %u nodes (%u foretold)",
+    fprintf(stderr, "phases: main per frame: modes %.1f (of it waiting %.1f) tasks %.1f (of it waiting %.1f) ms, draws %u, long lists %u nodes (%u foretold), scene objects %u (most %u), level list %u, bridge: broken %u, rubble hits ignored %u",
         TicksToMs(w.mainTicks[ModeUpdate]) / frames, w.mainWaitUs[ModeUpdate] / 1e3 / frames,
-        TicksToMs(w.mainTicks[TaskTree]) / frames, w.mainWaitUs[TaskTree] / 1e3 / frames, draws / frames, walked / frames, foretold / frames);
+        TicksToMs(w.mainTicks[TaskTree]) / frames, w.mainWaitUs[TaskTree] / 1e3 / frames, draws / frames, walked / frames, foretold / frames, objects, mostObjects, listed,
+        bridgeBroken, bridgeIgnored);
     if (w.steps)
     {
         PrintStep("; physics call", w.sum, w.steps);

@@ -253,6 +253,7 @@ static constexpr uint8_t DiagVariants[] = { 0, 20, 21, 22, 23, 24, 25, 27, 29, 0
 static constexpr uint32_t DiagRepeats = 3, DiagLatency = 5; // frames from setting a variant until it is presented, with margin
 
 // Summed per frame in video.cpp, printed on the perf line.
+extern std::atomic<uint32_t> g_switchDepthOnlyRestores, g_switchFxaaFrames, g_switchEndCopiesDropped, g_switchDroppedCopiesRead;
 extern std::atomic<uint64_t> g_switchCpuFrameUs, g_switchRenderWaitUs, g_switchMainGuestWaitUs;
 // Havok step (os/switch/physics_perf_switch.cpp).
 extern std::atomic<uint64_t> g_switchPhysicsStepUs, g_switchPhysicsSlowestStepUs, g_switchPhysicsMilliSubsteps;
@@ -271,6 +272,10 @@ namespace plume
     static std::atomic<uint64_t> g_slowestFrame;
     static std::atomic<uint32_t> g_slowFrames;
     static std::atomic<uint64_t> g_lastPresent; // system tick, 0 before the first frame
+
+    // GPU time of the finished frames, first to last command of the frame's main list.
+    static std::atomic<uint64_t> g_gpuFrameNs, g_gpuSlowestFrameNs;
+    static std::atomic<uint32_t> g_gpuFrames;
 
     // Hang diagnostics: blocking GPU calls count entries and exits; a watchdog reports to stderr.txt which ones a
     // thread is stuck in when no frame has been presented for a while (none: the hang is outside the GPU backend).
@@ -387,6 +392,12 @@ namespace plume
 
     static std::atomic<bool> g_gpuProfileRequest; // the next frame's command list times every draw (see profileMark)
 
+#ifdef MARATHON_SWITCH_PGO_GENERATE
+}
+bool SwitchWritePgo(const char* path); // os/switch/pgo_switch.cpp
+namespace plume
+{
+#endif
     static void ProfilerMain(void *)
     {
         static constexpr uint32_t Frames = 14, Samples = 1000;
@@ -407,12 +418,13 @@ namespace plume
                 if (R_SUCCEEDED(svcGetThreadContext3(&context, thread)))
                 {
                     Record r { sample, i == count ? ~0u : i, uint32_t(context.pc.x - moduleBase) };
-                    // Stay inside the mapped stack: the frame pointer is garbage in code built without one.
+                    // Stay inside the mapped stack: the frame pointer is garbage in code built without one. A thread that
+                    // has not started (or has just ended) has sp and fp 0: nothing readable there, so no stack (run61).
                     uint64_t &end = s_stackEnd[i == count ? MaxTrackedThreads : i];
                     MemoryInfo info{};
                     u32 pageInfo = 0;
                     if ((context.sp >= end || end - context.sp > 0x1000000) && R_SUCCEEDED(svcQueryMemory(&info, &pageInfo, context.sp)))
-                        end = info.addr + info.size;
+                        end = (info.perm & Perm_R) != 0 ? info.addr + info.size : 0;
 
                     r.frames[0] = uint32_t(context.lr - moduleBase);
                     uint64_t fp = context.fp;
@@ -465,6 +477,16 @@ namespace plume
 
             if (!g_profileRequest.exchange(false))
                 continue;
+
+#ifdef MARATHON_SWITCH_PGO_GENERATE
+            // This build is for the compiler's profile only; every save replaces the file with the counts since the start.
+            g_switchProfileStatus = 10;
+            g_switchProfileStatus = SwitchWritePgo("sdmc:/switch/MarathonRecomp/pgo.bin") ? -1 : 0;
+            svcSleepThread(3000000000ull);
+            g_switchProfileStatus = 0;
+            g_profileRequest = false;
+            continue;
+#endif
 
             static uint32_t s_profileCount = 0;
             g_switchProfileStatus = Samples / 100;
@@ -530,6 +552,11 @@ namespace plume
                     perfTicks[op] = ticks;
                 }
                 fprintf(stderr, "; slowest frame %.1f ms, %u over 20 ms", armTicksToNs(g_slowestFrame.exchange(0)) / 1e6, g_slowFrames.exchange(0));
+                if (const uint32_t gpuFrames = g_gpuFrames.exchange(0))
+                {
+                    fprintf(stderr, "; gpu frame %.1f (most %.1f) ms, %u depth only restores, %u fxaa, %u end copies dropped (%u read later)", g_gpuFrameNs.exchange(0) / 1e6 / gpuFrames, g_gpuSlowestFrameNs.exchange(0) / 1e6, g_switchDepthOnlyRestores.exchange(0),
+                        g_switchFxaaFrames.exchange(0), g_switchEndCopiesDropped.exchange(0), g_switchDroppedCopiesRead.exchange(0));
+                }
                 // Game CPU frame (main thread, without present/limiter), main waiting for the render thread.
                 if (frames)
                     fprintf(stderr, "; main %.1f (of it waiting on game jobs %.1f) render wait %.1f ms", g_switchCpuFrameUs.exchange(0) / 1e3 / frames,
@@ -890,6 +917,7 @@ namespace plume
         DkShader shader {};
         bool valid = false;
         DkStage stage = DkStage_Vertex;
+        std::unique_ptr<Deko3DShader> depthOnly; // vertex shaders of the game, see plume_deko3d_shader.h
 
         // DKSH layout (see deko3d's sample framework): header, control section, then code.
         struct DkshHeader
@@ -916,6 +944,8 @@ namespace plume
                 memcpy(vertexInputRemap, wrapper.vertexInputRemap, sizeof(vertexInputRemap));
                 dksh = static_cast<const uint8_t *>(data) + sizeof(wrapper);
                 dkshSize = std::min<uint64_t>(wrapper.dkshSize, size - sizeof(wrapper));
+                if (const uint64_t rest = size - sizeof(wrapper) - dkshSize; rest > sizeof(wrapper))
+                    depthOnly = std::make_unique<Deko3DShader>(device, static_cast<const uint8_t *>(dksh) + dkshSize, rest);
             }
 
             if (dksh == nullptr || dkshSize < sizeof(DkshHeader))
@@ -947,7 +977,12 @@ namespace plume
 
         ~Deko3DShader() override = default;
         std::string name; // guest shaders: "file:hash" (deko3d fault trace)
-        void setName(const std::string &n) override { name = n; }
+        void setName(const std::string &n) override
+        {
+            name = n;
+            if (depthOnly != nullptr)
+                depthOnly->name = n;
+        }
     };
 
     struct Deko3DPipelineLayout : RenderPipelineLayout
@@ -1101,11 +1136,14 @@ namespace plume
 
         explicit Deko3DPipeline(const RenderGraphicsPipelineDesc &desc)
         {
-            addShader(desc.vertexShader);
+            auto *vertexShader = static_cast<const Deko3DShader *>(desc.vertexShader);
+            if (desc.pixelShader == nullptr && desc.geometryShader == nullptr && vertexShader != nullptr && vertexShader->depthOnly != nullptr)
+                vertexShader = vertexShader->depthOnly.get();
+
+            addShader(vertexShader);
             addShader(desc.geometryShader);
             addShader(desc.pixelShader);
             primitive = ToPrimitive(desc.primitiveTopology);
-            auto *vertexShader = static_cast<const Deko3DShader *>(desc.vertexShader);
             for (uint32_t i = 0; i < desc.specConstantsCount; i++)
             {
                 if (desc.specConstants[i].index == 0)
@@ -1360,7 +1398,7 @@ namespace plume
 
             const char *shader = what;
             if (shader == nullptr)
-                shader = pipeline && !pipeline->shaderNames.empty() && !pipeline->shaderNames.back().empty() ? pipeline->shaderNames.back().c_str() : "engine shader";
+                shader = pipeline && !pipeline->shaderNames.empty() && !pipeline->shaderNames.back().empty() ? pipeline->shaderNames.back().c_str() : pipeline && pipeline->depthStencil.depthWriteEnable ? "engine shader, depth" : "engine shader";
 
             char label[256];
             snprintf(label, sizeof(label), "%4ux%-4u %s", framebuffer ? framebuffer->width : 0, framebuffer ? framebuffer->height : 0, shader);
@@ -1375,6 +1413,11 @@ namespace plume
             }
             if (!printProfile && what == nullptr && pipeline && pipeline->shaderNames.size() > 1)
                 snprintf(label + strlen(label), sizeof(label) - strlen(label), " vs %s", pipeline->shaderNames.front().c_str());
+            if (printProfile && framebuffer != nullptr) // which targets, for the list of passes
+            {
+                tex[0] = framebuffer->colors.empty() ? 0 : uint32_t(dkImageGetGpuAddr(framebuffer->colors[0].pImage) >> 8);
+                tex[1] = framebuffer->hasDepth ? uint32_t(dkImageGetGpuAddr(framebuffer->depth.pImage) >> 8) : 0;
+            }
             profileTextures.push_back({ tex[0], tex[1], tex[2], tex[3], smp });
             dkCmdBufReportCounter(cmdbuf, DkCounter_Timestamp, profileMemory.gpuAddr() + profileLabels.size() * 16);
             profileLabels.push_back(label);
@@ -1439,6 +1482,16 @@ namespace plume
                     dkTimestampToNs(marks[(profileLabels.size() - 1) * 2 + 1] - marks[1]) / 1e6, profileLabels.size());
                 for (size_t i = 0; i < std::min<size_t>(sorted.size(), 40); i++)
                     fprintf(stderr, "gpu %7.2f %4u %s\n", sorted[i].second.first / 1e6, sorted[i].second.second, sorted[i].first.c_str());
+
+                // The same draws in order, neighbours with one label together: the passes of the frame.
+                for (size_t i = 1, first = 1; i < profileLabels.size(); i++)
+                {
+                    if (i + 1 < profileLabels.size() && profileLabels[i + 1] == profileLabels[first] && profileTextures[i + 1] == profileTextures[first])
+                        continue;
+                    fprintf(stderr, "pass %6.3f %4zu %08X %08X %s\n", dkTimestampToNs(marks[i * 2 + 1] - marks[first * 2 - 1]) / 1e6, i + 1 - first,
+                        profileTextures[i][0], profileTextures[i][1], profileLabels[i].c_str());
+                    first = i + 1;
+                }
             }
 
             // Only the frame's main list: the copy lists hold no draws.
@@ -1473,6 +1526,7 @@ namespace plume
         // with dkCmdBufPushConstants so each draw sees the values recorded before it.
         static constexpr uint32_t PushConstantsSize = 0x100;
         static constexpr uint32_t SpecConstantsSize = 0x100;
+        static constexpr uint32_t TimesSize = 32; // GPU timestamps of the first and the last command, after the constants
         Deko3DMemory constants;
         const Deko3DPipelineLayout *graphicsLayout = nullptr;
         const Deko3DPipelineLayout *computeLayout = nullptr;
@@ -1489,7 +1543,7 @@ namespace plume
             maker.userData = this;
             maker.cbAddMem = AddMemory;
             cmdbuf = dkCmdBufCreate(&maker);
-            constants.allocate(device, PushConstantsSize + SpecConstantsSize, DK_UNIFORM_BUF_ALIGNMENT, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_ZeroFillInit);
+            constants.allocate(device, PushConstantsSize + SpecConstantsSize + TimesSize, DK_UNIFORM_BUF_ALIGNMENT, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_ZeroFillInit);
             std::lock_guard lock(g_commandListsMutex);
             g_commandLists.push_back(this);
         }
@@ -1536,15 +1590,33 @@ namespace plume
             addChunk(ChunkSize);
             // The GPU L2 isn't coherent with CPU writes: upload buffers the CPU refilled since the last submit could
             // be read stale (random text glyphs went missing). Vulkan makes host writes visible at submit; do the same.
-            dkCmdBufBarrier(cmdbuf, DkBarrier_None, DkInvalidateFlags_L2Cache);
+            // Constants too (shader cache): the barriers between passes may leave them out.
+            dkCmdBufBarrier(cmdbuf, DkBarrier_None, DkInvalidateFlags_L2Cache | DkInvalidateFlags_Image | DkInvalidateFlags_Shader | DkInvalidateFlags_Descriptors);
 
             clipMask = ~0u;
             diagDraw = 0;
-            dkCmdBufTiledCacheOp(cmdbuf, g_diagVariant == 28 ? DkTiledCacheOp_Enable : DkTiledCacheOp_Disable);
             pipeline = nullptr;
             framebuffer = nullptr;
             scissors.clear();
             graphicsLayout = computeLayout = nullptr;
+            // The previous run of this list is finished (its fence has been waited for).
+            if (drawCount > 20) // the frame's main list: the copy lists hold no draws
+            {
+                auto *times = reinterpret_cast<const volatile uint64_t *>(constants.cpuAddr() + PushConstantsSize + SpecConstantsSize);
+                const uint64_t ns = dkTimestampToNs(times[3] - times[1]);
+                if (times[3] > times[1] && ns < 1000000000)
+                {
+                    g_gpuFrameNs += ns;
+                    g_gpuFrames++;
+                    if (ns > g_gpuSlowestFrameNs)
+                        g_gpuSlowestFrameNs = ns;
+                }
+            }
+
+            copied = true;
+            // Off: on, frames took 0.4-0.7 ms longer with 64, 128 and 256 pixel tiles (run61).
+            dkCmdBufTiledCacheOp(cmdbuf, g_diagVariant == 28 ? DkTiledCacheOp_Enable : DkTiledCacheOp_Disable);
+            dkCmdBufReportCounter(cmdbuf, DkCounter_Timestamp, constants.gpuAddr() + PushConstantsSize + SpecConstantsSize);
             profileBegin();
             profileMark("begin");
 
@@ -1633,12 +1705,19 @@ namespace plume
         {
             if (ValidateSubmits && traceCount != 0) // the fence after the last command (see trace)
                 dkCmdBufSignalFence(cmdbuf, &traceFences[(traceCount - 1) % TraceSize], false);
+            dkCmdBufBarrier(cmdbuf, DkBarrier_Full, 0); // the time stamp after all the draws
+            dkCmdBufReportCounter(cmdbuf, DkCounter_Timestamp, constants.gpuAddr() + PushConstantsSize + SpecConstantsSize + 16);
             list = dkCmdBufFinishList(cmdbuf);
         }
 
         void barriers(RenderBarrierStages, const RenderBufferBarrier *, uint32_t, const RenderTextureBarrier *, uint32_t) override
         {
-            dkCmdBufBarrier(cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Shader | DkInvalidateFlags_Descriptors | DkInvalidateFlags_L2Cache);
+            // Passes that read what was just drawn only wait for its pixels: 0.2 ms a frame faster than the full barrier
+            // (run62). Copies and compute jobs need the full one.
+            if (std::exchange(copied, false))
+                dkCmdBufBarrier(cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Shader | DkInvalidateFlags_Descriptors | DkInvalidateFlags_L2Cache);
+            else
+                dkCmdBufBarrier(cmdbuf, DkBarrier_Fragments, DkInvalidateFlags_Image);
         }
 
         bool canDraw()
@@ -1657,6 +1736,7 @@ namespace plume
 
         void dispatch(uint32_t x, uint32_t y, uint32_t z) override
         {
+            copied = true;
             trace("%s", __func__);
             if (canDraw())
             {
@@ -1670,6 +1750,7 @@ namespace plume
         // deko3d turns on all 8 clip distances once, at queue creation. The GPU tests them per block of pixels, and on
         // small or steep triangles that drops visible pixels even when the distances are positive (holes in hair, white
         // specks on clothes). Enable only what the game uses: register ClipDistanceEnable, 0x544, one bit per distance.
+        bool copied = true; // copies or compute jobs since the last barrier (or a new list)
         uint32_t clipMask = ~0u;
         uint32_t diagDraw = 0;
         float dynamicBias[3]{};
@@ -1955,6 +2036,7 @@ namespace plume
 
         void copyBufferRegion(RenderBufferReference dst, RenderBufferReference src, uint64_t size) override
         {
+            copied = true;
             trace("%s", __func__);
             dkCmdBufCopyBuffer(cmdbuf, ToGpuAddr(src), ToGpuAddr(dst), uint32_t(size));
         }
@@ -1973,6 +2055,7 @@ namespace plume
 
         void copyTextureRegion(const RenderTextureCopyLocation &dst, const RenderTextureCopyLocation &src, uint32_t dstX, uint32_t dstY, uint32_t dstZ, const RenderBox *srcBox) override
         {
+            copied = true;
             trace("%s", __func__);
             if (dst.type == RenderTextureCopyType::SUBRESOURCE && src.type == RenderTextureCopyType::PLACED_FOOTPRINT)
             {
@@ -2016,6 +2099,7 @@ namespace plume
 
         void copyBuffer(const RenderBuffer *dst, const RenderBuffer *src) override
         {
+            copied = true;
             trace("%s", __func__);
             auto *d = static_cast<const Deko3DBuffer *>(dst);
             auto *s = static_cast<const Deko3DBuffer *>(src);
@@ -2024,6 +2108,7 @@ namespace plume
 
         void copyTexture(const RenderTexture *dst, const RenderTexture *src) override
         {
+            copied = true;
             trace("%s", __func__);
             auto *d = static_cast<const Deko3DTexture *>(dst);
             auto *s = static_cast<const Deko3DTexture *>(src);
@@ -2040,6 +2125,7 @@ namespace plume
 
         void resolveTexture(const RenderTexture *dst, const RenderTexture *src) override
         {
+            copied = true;
             trace("%s", __func__);
             DkImageView srcView = static_cast<const Deko3DTexture *>(src)->makeView();
             DkImageView dstView = static_cast<const Deko3DTexture *>(dst)->makeView();
@@ -2048,6 +2134,7 @@ namespace plume
 
         void resolveTextureRegion(const RenderTexture *dst, uint32_t, uint32_t, const RenderTexture *src, const RenderRect *, RenderResolveMode) override
         {
+            copied = true;
             // shortcut: resolves the whole image; regions/modes are capabilities this backend doesn't report.
             resolveTexture(dst, src);
         }

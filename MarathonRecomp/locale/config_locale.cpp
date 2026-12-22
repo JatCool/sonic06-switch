@@ -640,6 +640,18 @@ CONFIG_DEFINE_LOCALE(AntiAliasing)
     { ELanguage::Italian,  { "Anti-Aliasing", "Regola la quantità di smussamento applicata ai bordi." } }
 };
 
+#ifdef __SWITCH__
+CONFIG_DEFINE_LOCALE(FXAA)
+{
+    { ELanguage::English,  { "Anti-Aliasing", "Smooth jagged edges (FXAA)." } },
+    { ELanguage::Japanese, { "アンチエイリアス", "輪郭のギザギザを滑らかにします (FXAA)" } },
+    { ELanguage::German,   { "Kantenglättung", "Glättet gezackte Kanten (FXAA)." } },
+    { ELanguage::French,   { "Anticrénelage", "Lisse les bords crénelés (FXAA)." } },
+    { ELanguage::Spanish,  { "Anti-Aliasing", "Suaviza los dientes de sierra (FXAA)." } },
+    { ELanguage::Italian,  { "Anti-Aliasing", "Smussa i bordi seghettati (FXAA)." } }
+};
+#endif
+
 CONFIG_DEFINE_ENUM_LOCALE(EAntiAliasing)
 {
     {

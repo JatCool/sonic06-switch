@@ -212,6 +212,10 @@ struct GuestTexture : GuestBaseTexture
     std::unique_ptr<GuestTexture> nintendoTexture; // labels for menus, or the only Nintendo variant
     std::unique_ptr<GuestTexture> gameplayTexture; // Switch: nintendoTexture with face buttons by position
     struct GuestSurface* sourceSurface = nullptr;
+#ifdef __SWITCH__
+    uint8_t unreadEndCopies = 0; // see DropUnreadEndCopies
+    bool endCopyDropped = false;
+#endif
     ankerl::unordered_dense::set<GuestSurface*> sliceSurfaces;
 };
 

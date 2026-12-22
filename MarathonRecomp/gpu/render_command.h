@@ -223,3 +223,30 @@ struct RenderQueueTraits : moodycamel::ConcurrentQueueDefaultTraits
 };
 
 extern moodycamel::BlockingConcurrentQueue<RenderCommand, RenderQueueTraits> g_renderQueue;
+
+// One enqueue costs a thread lookup, several atomics and a semaphore, thousands of times a frame, so commands go in groups.
+struct RenderCommandBatch
+{
+    RenderCommand commands[64];
+    uint32_t count = 0;
+
+    void enqueue(const RenderCommand& command)
+    {
+        if (count == std::size(commands))
+            submit();
+
+        commands[count++] = command;
+    }
+
+    void submit()
+    {
+        if (count != 0)
+            g_renderQueue.enqueue_bulk(commands, count);
+
+        count = 0;
+    }
+};
+
+// Hands over what the main thread has gathered; does nothing on other threads. Needed before the main thread puts
+// anything into g_renderQueue itself, waits for the render thread or gives the device to another thread.
+void SubmitMainThreadCommands();

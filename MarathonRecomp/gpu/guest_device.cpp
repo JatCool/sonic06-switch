@@ -6,6 +6,30 @@
 #include <kernel/function.h>
 #include <kernel/memory.h>
 #include <user/config.h>
+#include <utils/host_thread.h>
+
+// The other threads (loading screens) draw little and put their commands into the queue directly.
+static RenderCommandBatch g_mainThreadBatch;
+
+static bool IsMainThread()
+{
+    static thread_local const bool s_isMainThread = HostThread::GetCurrentID() == g_mainThreadId;
+    return s_isMainThread;
+}
+
+static void EnqueueRenderCommand(const RenderCommand& command)
+{
+    if (IsMainThread())
+        g_mainThreadBatch.enqueue(command);
+    else
+        g_renderQueue.enqueue(command);
+}
+
+void SubmitMainThreadCommands()
+{
+    if (IsMainThread())
+        g_mainThreadBatch.submit();
+}
 
 struct IntermediaryUploadAllocator
 {
@@ -164,7 +188,7 @@ static uint32_t ReleaseDevice(GuestDevice* device)
 template<D3DXBRENDERSTATETYPE TType>
 static void SetRenderState(GuestDevice* device, uint32_t value)
 {
-    g_renderQueue.enqueue(RenderCommands::SetRenderState
+    EnqueueRenderCommand(RenderCommands::SetRenderState
     {
         .type = TType, .value = value
     });
@@ -192,7 +216,7 @@ static void SetTexture(GuestDevice* device, uint32_t index, GuestTexture* textur
         }
     }
 
-    g_renderQueue.enqueue(RenderCommands::SetTexture
+    EnqueueRenderCommand(RenderCommands::SetTexture
     {
         .index = index, .texture = texture
     });
@@ -200,7 +224,7 @@ static void SetTexture(GuestDevice* device, uint32_t index, GuestTexture* textur
 
 static void SetScissorRect(GuestDevice* device, D3DXBRECT* rect)
 {
-    g_renderQueue.enqueue(RenderCommands::SetScissorRect
+    EnqueueRenderCommand(RenderCommands::SetScissorRect
     {
         .left = rect->Left,
         .top = rect->Top,
@@ -211,18 +235,18 @@ static void SetScissorRect(GuestDevice* device, D3DXBRECT* rect)
 
 static void SetVertexDeclaration(GuestDevice* device, GuestVertexDeclaration* vertexDeclaration)
 {
-    g_renderQueue.enqueue(RenderCommands::SetVertexDeclaration { vertexDeclaration });
+    EnqueueRenderCommand(RenderCommands::SetVertexDeclaration { vertexDeclaration });
     device->vertexDeclaration = g_memory.MapVirtual(vertexDeclaration);
 }
 
 static void SetVertexShader(GuestDevice* device, GuestShader* shader)
 {
-    g_renderQueue.enqueue(RenderCommands::SetVertexShader { shader });
+    EnqueueRenderCommand(RenderCommands::SetVertexShader { shader });
 }
 
 static void SetStreamSource(GuestDevice* device, uint32_t index, GuestBuffer* buffer, uint32_t offset, uint32_t stride)
 {
-    g_renderQueue.enqueue(RenderCommands::SetStreamSource
+    EnqueueRenderCommand(RenderCommands::SetStreamSource
     {
         .index = index,
         .buffer = buffer,
@@ -233,19 +257,19 @@ static void SetStreamSource(GuestDevice* device, uint32_t index, GuestBuffer* bu
 
 static void SetIndices(GuestDevice* device, GuestBuffer* buffer)
 {
-    g_renderQueue.enqueue(RenderCommands::SetIndices { buffer });
+    EnqueueRenderCommand(RenderCommands::SetIndices { buffer });
 }
 
 static void SetPixelShader(GuestDevice* device, GuestShader* shader)
 {
-    g_renderQueue.enqueue(RenderCommands::SetPixelShader { shader });
+    EnqueueRenderCommand(RenderCommands::SetPixelShader { shader });
 }
 
 static void BeginConditionalSurvey(GuestDevice* device, uint32_t index)
 {
     assert(index < CONDITIONAL_SURVEY_MAX && "Invalid conditional survey index.");
 
-    g_renderQueue.enqueue(RenderCommands::SetConditionalSurvey
+    EnqueueRenderCommand(RenderCommands::SetConditionalSurvey
     {
         .enabled = true, .index = index
     });
@@ -253,7 +277,7 @@ static void BeginConditionalSurvey(GuestDevice* device, uint32_t index)
 
 static void EndConditionalSurvey(GuestDevice* device)
 {
-    g_renderQueue.enqueue(RenderCommands::SetConditionalSurvey
+    EnqueueRenderCommand(RenderCommands::SetConditionalSurvey
     {
         .enabled = false, .index = 0
     });
@@ -263,7 +287,7 @@ static void BeginConditionalRendering(GuestDevice* device, uint32_t index)
 {
     assert(index < CONDITIONAL_SURVEY_MAX && "Invalid conditional rendering index.");
 
-    g_renderQueue.enqueue(RenderCommands::SetConditionalRendering
+    EnqueueRenderCommand(RenderCommands::SetConditionalRendering
     {
         .enabled = true, .index = index
     });
@@ -271,7 +295,7 @@ static void BeginConditionalRendering(GuestDevice* device, uint32_t index)
 
 static void EndConditionalRendering(GuestDevice* device)
 {
-    g_renderQueue.enqueue(RenderCommands::SetConditionalRendering
+    EnqueueRenderCommand(RenderCommands::SetConditionalRendering
     {
         .enabled = false, .index = 0
     });
@@ -282,30 +306,13 @@ static void SetClipPlane(GuestDevice* device, uint32_t index, const be<float>* p
     if (index != 0)
         return;
 
-    g_renderQueue.enqueue(RenderCommands::SetClipPlane
+    EnqueueRenderCommand(RenderCommands::SetClipPlane
     {
         .plane = { plane[0].get(), plane[1].get(), plane[2].get(), plane[3].get() }
     });
 }
 
-struct LocalRenderCommandQueue
-{
-    RenderCommand commands[20];
-    uint32_t count = 0;
-
-    void enqueue(const RenderCommand& command)
-    {
-        assert(count < std::size(commands));
-        commands[count++] = command;
-    }
-
-    void submit()
-    {
-        g_renderQueue.enqueue_bulk(commands, count);
-    }
-};
-
-static void FlushRenderStateForMainThread(GuestDevice* device, LocalRenderCommandQueue& queue)
+static void FlushRenderStateForMainThread(GuestDevice* device, RenderCommandBatch& queue)
 {
     constexpr size_t BOOL_MASK = 0x2ull;
     if ((device->dirtyFlags[3].get() & BOOL_MASK) != 0)
@@ -374,43 +381,46 @@ static void FlushRenderStateForMainThread(GuestDevice* device, LocalRenderComman
     }
 }
 
+static void EnqueueDraw(GuestDevice* device, const RenderCommand& draw)
+{
+    if (IsMainThread())
+    {
+        FlushRenderStateForMainThread(device, g_mainThreadBatch);
+        g_mainThreadBatch.enqueue(draw);
+    }
+    else
+    {
+        RenderCommandBatch queue;
+        FlushRenderStateForMainThread(device, queue);
+        queue.enqueue(draw);
+        queue.submit();
+    }
+}
+
 static void DrawPrimitive(GuestDevice* device, uint32_t primitiveType, uint32_t startVertex, uint32_t primitiveCount)
 {
-    LocalRenderCommandQueue queue;
-    FlushRenderStateForMainThread(device, queue);
-
-    queue.enqueue(RenderCommands::DrawPrimitive
+    EnqueueDraw(device, RenderCommands::DrawPrimitive
     {
         .primitiveType = primitiveType,
         .startVertex = startVertex,
         .primitiveCount = primitiveCount
     });
-
-    queue.submit();
 }
 
 static void DrawIndexedPrimitive(GuestDevice* device, uint32_t primitiveType, int32_t baseVertexIndex, uint32_t startIndex, uint32_t primCount)
 {
-    LocalRenderCommandQueue queue;
-    FlushRenderStateForMainThread(device, queue);
-
-    queue.enqueue(RenderCommands::DrawIndexedPrimitive
+    EnqueueDraw(device, RenderCommands::DrawIndexedPrimitive
     {
         .primitiveType = primitiveType,
         .baseVertexIndex = baseVertexIndex,
         .startIndex = startIndex,
         .primCount = primCount
     });
-
-    queue.submit();
 }
 
 static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_t primitiveCount, const void* vertexStreamZeroData, uint32_t vertexStreamZeroStride)
 {
-    LocalRenderCommandQueue queue;
-    FlushRenderStateForMainThread(device, queue);
-
-    queue.enqueue(RenderCommands::DrawPrimitiveUP
+    EnqueueDraw(device, RenderCommands::DrawPrimitiveUP
     {
         .primitiveType = primitiveType,
         .primitiveCount = primitiveCount,
@@ -418,13 +428,11 @@ static void DrawPrimitiveUP(GuestDevice* device, uint32_t primitiveType, uint32_
         .vertexStreamZeroSize = primitiveCount * vertexStreamZeroStride,
         .vertexStreamZeroStride = vertexStreamZeroStride
     });
-
-    queue.submit();
 }
 
 static void StretchRect(GuestDevice* device, uint32_t flags, uint32_t, GuestTexture* texture, uint32_t, uint32_t, uint32_t destSliceOrFace)
 {
-    g_renderQueue.enqueue(RenderCommands::StretchRect
+    EnqueueRenderCommand(RenderCommands::StretchRect
     {
         .flags = flags,
         .texture = texture,
@@ -436,7 +444,7 @@ static void SetDefaultViewport(GuestDevice* device, const GuestSurface* surface)
 {
     if (surface != nullptr)
     {
-        g_renderQueue.enqueue(RenderCommands::SetViewport
+        EnqueueRenderCommand(RenderCommands::SetViewport
         {
             .x = 0.0f,
             .y = 0.0f,
@@ -467,19 +475,23 @@ static GuestSurface* GetRenderTarget(GuestDevice* device, uint32_t index)
     return g_backBuffer;
 }
 
+// What the game set last. The render thread learns of it later, so its own variable must not be read here: the game asks for
+// the surface right after setting it, while creating the device, and keeps what it gets for the whole session.
+static GuestSurface* g_guestDepthStencil;
+
 static GuestSurface* GetDepthStencilSurface(GuestDevice* device)
 {
-    if (g_depthStencil)
-        g_depthStencil->AddRef();
+    if (g_guestDepthStencil)
+        g_guestDepthStencil->AddRef();
 
-    return g_depthStencil;
+    return g_guestDepthStencil;
 }
 
 void SetRenderTarget(GuestDevice* device, uint32_t index, GuestSurface* renderTarget)
 {
     if (index == 0)
     {
-        g_renderQueue.enqueue(RenderCommands::SetRenderTarget { renderTarget });
+        EnqueueRenderCommand(RenderCommands::SetRenderTarget { renderTarget });
 
         SetDefaultViewport(device, renderTarget);
     }
@@ -492,14 +504,15 @@ void SetRenderTarget(GuestDevice* device, uint32_t index, GuestSurface* renderTa
 
 void SetDepthStencilSurface(GuestDevice* device, GuestSurface* depthStencil)
 {
-    g_renderQueue.enqueue(RenderCommands::SetDepthStencilSurface { depthStencil });
+    g_guestDepthStencil = depthStencil;
+    EnqueueRenderCommand(RenderCommands::SetDepthStencilSurface { depthStencil });
 
     SetDefaultViewport(device, depthStencil);
 }
 
 static void Clear(GuestDevice* device, uint32_t flags, uint32_t, const be<float>* color, double z, uint32_t stencil)
 {
-    g_renderQueue.enqueue(RenderCommands::Clear
+    EnqueueRenderCommand(RenderCommands::Clear
     {
         .flags = flags,
         .color = { color[0], color[1], color[2], color[3] },
@@ -510,7 +523,7 @@ static void Clear(GuestDevice* device, uint32_t flags, uint32_t, const be<float>
 
 static void SetViewport(GuestDevice* device, const D3DXBVIEWPORT* viewport)
 {
-    g_renderQueue.enqueue(RenderCommands::SetViewport
+    EnqueueRenderCommand(RenderCommands::SetViewport
     {
          .x = float(viewport->X),
          .y = float(viewport->Y),
@@ -588,6 +601,14 @@ static void SetShaderGPRAllocation(GuestDevice* pDevice, uint32_t Flags, uint32_
 
 static void Swap(GuestDevice* pDevice, GuestTexture* pFrontBuffer, const void* pParameters) {
     Video::Present();
+}
+
+// D3DDevice_ReleaseThreadOwnership: a loading screen's thread draws next.
+PPC_FUNC_IMPL(__imp__sub_8253EB78);
+PPC_FUNC(sub_8253EB78)
+{
+    SubmitMainThreadCommands();
+    __imp__sub_8253EB78(ctx, base);
 }
 
 GUEST_FUNCTION_HOOK(sub_8253EC98, CreateDevice);

@@ -177,4 +177,19 @@ target_precompile_headers(MarathonRecompLib PUBLIC "${XENON_RECOMP_OUT_DIR}/ppc_
 
 if (NINTENDO_SWITCH)
     target_sources(MarathonRecompLib PRIVATE "${DKSH_OUT_HEADER}" "${DKSH_OUT_FILE}")
+    if (MARATHON_SWITCH_PGO STREQUAL "generate")
+        # No value profiles: libgcov keeps those in thread-local storage the way Linux does.
+        target_compile_options(MarathonRecompLib PRIVATE -fprofile-generate -fno-profile-values)
+    elseif (MARATHON_SWITCH_PGO STREQUAL "use")
+        # GCC looks for the counts (.gcda) next to the object file. Functions that changed since are built without them.
+        set(PGO_FILE "${CMAKE_SOURCE_DIR}/switch/pgo.tar.xz")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PGO_FILE}")
+        set(PGO_DIR "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/MarathonRecompLib.dir/generated/ppc")
+        file(ARCHIVE_EXTRACT INPUT "${PGO_FILE}" DESTINATION "${PGO_DIR}")
+        set_source_files_properties(${MARATHON_RECOMP_PPC_RECOMPILED_SOURCES} PROPERTIES OBJECT_DEPENDS "${PGO_FILE}")
+        # partial-training: code that did not run is not made smaller and slower, it may be a level nobody recorded.
+        # Unrolling and the like made the code 5-15% larger, which this CPU does not need.
+        target_compile_options(MarathonRecompLib PRIVATE -fprofile-use -fprofile-partial-training -fprofile-correction
+            -fno-unroll-loops -fno-peel-loops -fno-tracer -Wno-missing-profile -Wno-error=coverage-mismatch)
+    endif()
 endif()

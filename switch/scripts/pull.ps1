@@ -8,7 +8,7 @@ if (-not $sw) { 'NO SWITCH'; exit 1 }
 $sd = $sw.GetFolder.Items() | ? { $_.Name -like '*SD*' }
 $mr = $sd.GetFolder.ParseName('switch').GetFolder.ParseName('MarathonRecomp').GetFolder
 $out = $sh.NameSpace($dst)
-foreach ($it in $mr.Items()) { if ($it.Name -in 'boot','log','stderr','profile','hitches','diag') { $out.CopyHere($it, 16+4+1024) } }
+foreach ($it in $mr.Items()) { if ($it.Name -in 'boot','log','stderr','profile','hitches','diag','pgo') { $out.CopyHere($it, 16+4+1024) } }
 # Crash reports already seen are listed in seen_crashes.txt; new ones are pulled and appended.
 $seenFile = Join-Path $base 'seen_crashes.txt'
 $cr = $sd.GetFolder.ParseName('atmosphere').GetFolder.ParseName('crash_reports').GetFolder

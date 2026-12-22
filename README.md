@@ -23,11 +23,11 @@ Sonic the Hedgehog (2006) for Xbox 360 as an ISO (or the `game` folder of an ins
 4. On the Switch: **hold R while starting any installed game** (title override, full memory), then pick
    `MarathonRecomp` in the homebrew menu. Starting from the album/applet mode does not work: not enough memory.
 
-Tips: 1326 MHz CPU is enough for 60 FPS almost everywhere; for the heaviest places set the CPU to 1785 MHz and the GPU to
-844 MHz in sys-clk (optional). Saves and settings live in `sdmc:/switch/MarathonRecomp/`.
+Tips: set the CPU to 1326 MHz and the GPU to 691 MHz in sys-clk (614 MHz also holds 60 FPS, with nothing to spare in heavy
+scenes). Anti-aliasing (FXAA) is on; turn it off in Options → Video. Saves and settings live in `sdmc:/switch/MarathonRecomp/`.
 
-Known issues (alpha): FPS drops to 48-58 in the heaviest places; a rare crash after long play; lens flares show through walls;
-the sky can be black in a cutscene after a level; hitches while a level loads. Report problems with `sdmc:/switch/MarathonRecomp/stderr.txt`
+Known issues: short hitches while a level loads; 50-57 FPS on the Wave Ocean bridge with the orca. Not every level has been
+played through. Report problems with `sdmc:/switch/MarathonRecomp/stderr.txt`
 and the newest file in `sdmc:/atmosphere/crash_reports/`.
 
 ### Встановлення (українською)
@@ -37,21 +37,23 @@ and the newest file in `sdmc:/atmosphere/crash_reports/`.
 3. Скопіюй теку `switch` у корінь SD-карти.
 4. На консолі **затисни R під час запуску будь-якої гри** і вибери `MarathonRecomp` у меню homebrew. З альбому не працює.
 
+Радимо в sys-clk: CPU 1326 МГц, GPU 691 МГц (614 теж досить, але без запасу). Згладжування вимикається в Options → Video.
+Відоме: короткі ривки під час завантаження рівня; 50-57 FPS на мосту з касаткою у Wave Ocean. Пройдено не всі рівні.
+
 ## Status
-Playable on a Switch Lite (Atmosphère, title override): menus, cutscenes, Soleanna, Wave Ocean and the desert level. At
-1326 MHz CPU it holds 60 FPS almost everywhere and 52-58 on average in the heaviest places (many physics objects at once), with moments of about 48. In the game
-the face buttons work by position, as on an Xbox pad (B jumps); in menus by label (A accepts, B goes back).
+**Version 1.0.** Played on a Switch Lite (Atmosphère, title override): menus, cutscenes, Soleanna, Wave Ocean, Dusty Desert.
+At 1326 MHz CPU and 614 MHz GPU it holds 60 FPS almost everywhere at 1280×720 with anti-aliasing, with the original physics
+rate. In the game the face buttons work by position, as on an Xbox pad (B jumps); in menus by label (A accepts, B goes back).
 
-Known issues: a rare crash from corrupted guest memory (cause unknown; seen on the second run of Wave Ocean), lens flares
-visible through walls, a black sky in the cutscene after Wave Ocean, hitches while a level loads.
+Known issues: hitches while a level loads (0.5-1.3 s at worst); 50-57 FPS on the Wave Ocean bridge with the orca.
 
-- [docs/SWITCH_OPTIMIZATION.md](docs/SWITCH_OPTIMIZATION.md) — what made it fast, what did not, how to reuse it (Ukrainian)
+- [docs/SWITCH_OPTIMIZATION.md](docs/SWITCH_OPTIMIZATION.md) — what was rewritten, what made it fast, what did not, traps, what to improve (Ukrainian)
 - [docs/SWITCH_HANDOFF.md](docs/SWITCH_HANDOFF.md) — state, open problems, workflow; [docs/SWITCH_PERF_PLAN.md](docs/SWITCH_PERF_PLAN.md) — all measurements
 - [docs/SWITCH_PORT.md](docs/SWITCH_PORT.md) — the port by phase
 
 ## Where the Switch code is
 - `MarathonRecomp/gpu/plume_deko3d*` — deko3d renderer backend; `MarathonRecomp/apu/driver/audren_driver.*` — audio;
-  `MarathonRecomp/os/switch/` — boot screen, native math replacements, platform code; `#ifdef __SWITCH__` elsewhere.
+  `MarathonRecomp/os/switch/` — boot screen, native math and physics replacements, fixes of the game's own bugs, platform code; `#ifdef __SWITCH__` elsewhere.
 - `toolchains/switch.cmake`, `toolchains/spirv_to_dksh.ps1` (shaders → DKSH), `toolchains/*profile*.pl`, `toolchains/host_tools/`.
 - `switch/patches/` — changes to the submodules (XenonRecomp, XenosRecomp, MarathonRecompResources), applied by
   `switch/apply_patches.ps1`. After changing a submodule, re-export its patch: `git -C <submodule> diff --binary > switch/patches/<name>.patch`.

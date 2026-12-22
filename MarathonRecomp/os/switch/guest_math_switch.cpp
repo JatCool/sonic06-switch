@@ -1160,3 +1160,275 @@ PPC_FUNC(sub_82ABA848)
         PPC_STORE_U32(ctx.r5.u32 + i * 4, PPC_LOAD_U32(vertex + i * 16));
     PPC_STORE_U32(ctx.r5.u32 + 12, index | 0x3F000000);
 }
+
+// Havok: moves one body by a step. The recompiled one passes every scalar through the stack; same operations here.
+// r3 body: +16 rotation (3 rows) and +64 position of its origin, +80 and +96 center of mass before and after the step
+// (w: time and 1/step), +112 and +128 rotation before and after, +144 center in the body's space, +160 rotation of this
+// step (w: angle), +180 and +184 speed limits, +200 and +204 damping, +208 and +224 linear and angular velocity.
+// r4: +0 time, +8 step, +12 1/step. r5: velocity to add (gravity).
+PPC_FUNC(sub_82848100)
+{
+    ctx.fpscr.enableFlushMode();
+    const uint32_t body = ctx.r3.u32, info = ctx.r4.u32;
+    const auto load = [&](uint32_t address) { return std::bit_cast<float>(PPC_LOAD_U32(address)); };
+    const auto splat = [](float value) { return simde_mm_set1_ps(value); };
+    // fmadds and its kind: one rounding.
+    const auto negativeMulSub = [](double a, double b, double c) { return float(-(a * b - c)); };
+
+    const float step = load(info + 8);
+    const auto damp = [&](uint32_t offset)
+    {
+        const float factor = negativeMulSub(load(body + offset), step, 1.0);
+        return -factor >= 0.0f ? 0.0f : factor;
+    };
+
+    Vec linear = simde_mm_add_ps(LoadVec(base, body + 208), LoadVec(base, ctx.r5.u32 & ~0xF));
+    linear = simde_mm_mul_ps(linear, splat(damp(200)));
+    Vec angular = simde_mm_mul_ps(LoadVec(base, body + 224), splat(damp(204)));
+
+    const float maxLinear = load(body + 180), linearSquared = Dot(linear, linear);
+    if (linearSquared > maxLinear * maxLinear)
+        linear = simde_mm_mul_ps(linear, splat(1.0f / std::sqrt(linearSquared) * maxLinear));
+    StoreVec(base, body + 208, linear);
+
+    const Vec center = simde_mm_vmaddfp(linear, splat(step), LoadVec(base, body + 96));
+    CopyVec(base, body + 80, body + 96);
+    PPC_STORE_U32(body + 92, PPC_LOAD_U32(info));
+    StoreVec(base, body + 96, center);
+    PPC_STORE_U32(body + 108, PPC_LOAD_U32(info + 12));
+
+    const Vec before = LoadVec(base, body + 128);
+    CopyVec(base, body + 112, body + 128);
+
+    // The turn: half the angle along the axis, its cosine and sine from polynomials.
+    Vec turn = simde_mm_mul_ps(angular, splat(step * 0.5f));
+    float angle = Dot(turn, turn) * std::bit_cast<float>(0x3ECF817Au); // (2 / pi)^2
+    float maxAngle = load(body + 184) * step;
+    if (!(0.9f - maxAngle >= 0.0f))
+        maxAngle = 0.9f;
+    if (angle > maxAngle * maxAngle)
+    {
+        const float scale = 1.0f / std::sqrt(angle) * maxAngle;
+        angular = simde_mm_mul_ps(angular, splat(scale));
+        turn = simde_mm_mul_ps(turn, splat(scale));
+        angle = maxAngle * maxAngle;
+    }
+    StoreVec(base, body + 224, angular);
+
+    const float square = angle * angle;
+    float cosine = negativeMulSub(angle, std::bit_cast<float>(0x3F52ACB8u), 1.0);
+    cosine = negativeMulSub(square, std::bit_cast<float>(0x3E05A965u), cosine);
+    cosine = negativeMulSub(square * angle, std::bit_cast<float>(0x3D35E52Au), cosine);
+
+    StoreVec(base, body + 160, simde_mm_add_ps(turn, turn));
+    PPC_STORE_U32(body + 172, std::bit_cast<uint32_t>(std::sqrt(angle) * std::bit_cast<float>(0x40490FDBu))); // pi
+
+    // The quaternion product turn * before.
+    const Vec zxyTurn = Yzx(Yzx(turn)), zxyBefore = Yzx(Yzx(before));
+    Vec after = simde_mm_sub_ps(simde_mm_mul_ps(Yzx(turn), zxyBefore), simde_mm_mul_ps(zxyTurn, Yzx(before)));
+    const float beforeW = load(body + 124);
+    after = simde_mm_vmaddfp(before, splat(cosine), after);
+    after = simde_mm_vmaddfp(turn, splat(beforeW), after);
+    const float w = float(double(beforeW) * cosine - Dot(turn, before));
+    after = Vec(simde_vsetq_lane_f32(w, simde_float32x4_t(after), 3));
+
+#ifdef PPC_VMX_FAST_DOT
+    const simde_float64x2_t xy = simde_vcvt_f64_f32(simde_vget_low_f32(simde_float32x4_t(after))), zw = simde_vcvt_high_f64_f32(simde_float32x4_t(after));
+    const simde_float64x2_t sum = simde_vdupq_n_f64(simde_vaddvq_f64(simde_vfmaq_f64(simde_vmulq_f64(xy, xy), zw, zw)));
+    const float lengthSquared = float(simde_vgetq_lane_f64(TruncateToFloat(sum), 0));
+#else
+    const Vec reversed = simde_mm_shuffle_ps(after, after, SIMDE_MM_SHUFFLE(0, 1, 2, 3));
+    const float lengthSquared = simde_mm_cvtss_f32(simde_mm_vmsumfp<4>(reversed, reversed));
+#endif
+    after = simde_mm_mul_ps(after, splat(1.0f / std::sqrt(lengthSquared)));
+    StoreVec(base, body + 128, after);
+
+    // sub_82AAFBE8: the rotation matrix of the quaternion.
+    float q[4];
+    simde_mm_storeu_ps(q, after);
+    const float x2 = q[0] * 2.0f, y2 = q[1] * 2.0f, z2 = q[2] * 2.0f;
+    const float xx = q[0] * x2, yy = q[1] * y2, zz = q[2] * z2, xy2 = q[0] * y2, xz = q[0] * z2, yz = q[1] * z2;
+    const float wx = q[3] * x2, wy = q[3] * y2, wz = q[3] * z2;
+    const Vec row0 = simde_mm_setr_ps(1.0f - (zz + yy), wz + xy2, xz - wy, 0.0f);
+    const Vec row1 = simde_mm_setr_ps(xy2 - wz, 1.0f - (zz + xx), wx + yz, 0.0f);
+    const Vec row2 = simde_mm_setr_ps(wy + xz, yz - wx, 1.0f - (yy + xx), 0.0f);
+    StoreVec(base, body + 16, row0);
+    StoreVec(base, body + 32, row1);
+    StoreVec(base, body + 48, row2);
+
+    const Vec local = LoadVec(base, body + 144);
+    Vec offset = simde_mm_mul_ps(row0, simde_mm_shuffle_ps(local, local, 0x00));
+    offset = simde_mm_vmaddfp(row1, simde_mm_shuffle_ps(local, local, 0x55), offset);
+    offset = simde_mm_vmaddfp(row2, simde_mm_shuffle_ps(local, local, 0xAA), offset);
+    StoreVec(base, body + 64, simde_mm_sub_ps(LoadVec(base, body + 96), offset));
+}
+
+// Havok's MOPP box query: runs the bytecode of a collision tree against a box and collects the keys of the primitives
+// it may touch. 8.5% of the physics step on the Wave Ocean bridge. Integers only, same visiting order as the original.
+PPC_FUNC_IMPL(__imp__sub_82ABE640);
+PPC_EXTERN_FUNC(sub_82ABDE48); // adds a key to the results
+
+namespace
+{
+    struct MoppBoxQuery
+    {
+        PPCContext& ctx;
+        uint8_t* base;
+        uint32_t self; // +0 results (data, count, capacity), +16 box end, +32 box start, both 16.16 on three axes
+
+        struct State // the guest's r4: the box in the units of the current part of the tree
+        {
+            int32_t end[3], start[3];
+            uint32_t offset[3];
+            uint32_t key, shift;
+        };
+
+        static int32_t ShiftRight(int32_t value, uint32_t count) // PowerPC sraw
+        {
+            return value >> (count & 0x20 ? 31 : count & 0x1F);
+        }
+
+        void Leaf(uint32_t key)
+        {
+            const uint32_t results = PPC_LOAD_U32(self), count = PPC_LOAD_U32(results + 4);
+            if (count == (PPC_LOAD_U32(results + 8) & 0x3FFFFFFF))
+            {
+                ctx.r3.u64 = self;
+                ctx.r4.u64 = key;
+                sub_82ABDE48(ctx, base); // makes room first
+                return;
+            }
+            PPC_STORE_U32(PPC_LOAD_U32(results) + count * 4, key);
+            PPC_STORE_U32(results + 4, count + 1);
+        }
+
+        void Run(State q, uint32_t code)
+        {
+            while (true)
+            {
+                const uint8_t* bytes = base + code;
+                const uint32_t op = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3];
+                const int32_t (&e)[3] = q.end, (&s)[3] = q.start;
+
+                // A split: the first child ends at `high`, the second starts at `low` along some direction.
+                int32_t end, start, low, high;
+                uint32_t next = 4, nearOffset = 0, farOffset = b3;
+
+                switch (op)
+                {
+                case 0:
+                    return;
+
+                case 1: case 2: case 3: case 4: // move the origin and double the resolution op times
+                {
+                    const uint32_t bits = 16 - (q.shift += op);
+                    for (uint32_t i = 0; i < 3; i++)
+                    {
+                        q.offset[i] = (q.offset[i] + bytes[1 + i]) << op;
+                        q.start[i] = ShiftRight(PPC_LOAD_U32(self + 32 + i * 4), bits) - q.offset[i];
+                        q.end[i] = ShiftRight(PPC_LOAD_U32(self + 16 + i * 4), bits) + 1 - q.offset[i];
+                    }
+                    code += 4;
+                    continue;
+                }
+
+                case 5: code += b1 + 2; continue;
+                case 6: code += (b1 << 8 | b2) + 3; continue;
+                case 7: code += (b1 << 16 | b2 << 8 | b3) + 4; continue;
+
+                case 9: q.key += b1; code += 2; continue;
+                case 10: q.key += b1 << 8 | b2; code += 3; continue;
+                case 11: q.key = b1 << 24 | b2 << 16 | b3 << 8 | bytes[4]; code += 5; continue;
+
+                case 16: case 17: case 18: end = e[op - 16]; start = s[op - 16]; low = b2; high = b1; break;
+                case 19: end = e[2] + e[1]; start = s[2] + s[1]; low = b2 * 2; high = b1 * 2; break;
+                case 20: end = e[1] - s[2]; start = s[1] - e[2]; low = b2 * 2 - 255; high = b1 * 2 - 255; break;
+                case 21: end = e[2] + e[0]; start = s[2] + s[0]; low = b2 * 2; high = b1 * 2; break;
+                case 22: end = e[0] - s[2]; start = s[0] - e[2]; low = b2 * 2 - 255; high = b1 * 2 - 255; break;
+                case 23: end = e[1] + e[0]; start = s[1] + s[0]; low = b2 * 2; high = b1 * 2; break;
+                case 24: end = e[0] - s[1]; start = s[0] - e[1]; low = b2 * 2 - 255; high = b1 * 2 - 255; break;
+                case 25: end = e[2] + e[1] + e[0]; start = s[2] + s[1] + s[0]; low = b2 * 3; high = b1 * 3; break;
+                case 26: end = e[1] - s[2] + e[0]; start = s[1] - e[2] + s[0]; low = (b2 - 85) * 3; high = (b1 - 85) * 3; break;
+                case 27: end = e[2] - s[1] + e[0]; start = s[2] - e[1] + s[0]; low = (b2 - 85) * 3; high = (b1 - 85) * 3; break;
+                case 28: end = e[0] - s[2] - s[1]; start = s[0] - e[2] - e[1]; low = (b2 - 170) * 3; high = (b1 - 170) * 3; break;
+
+                case 32: case 33: case 34: // the first child is tried even if the box starts after it
+                    code += 3;
+                    if (e[op - 32] <= int32_t(b1))
+                        continue;
+                    if (s[op - 32] <= int32_t(b1))
+                        Run(q, code);
+                    code += b2;
+                    continue;
+
+                case 35: case 36: case 37:
+                    next = 7;
+                    nearOffset = b3 << 8 | bytes[4];
+                    farOffset = bytes[5] << 8 | bytes[6];
+                    end = e[op - 35]; start = s[op - 35]; low = b2; high = b1;
+                    break;
+
+                case 38: case 39: case 40: // nothing below or above a slab
+                    if (e[op - 38] < int32_t(b1) || s[op - 38] >= int32_t(b2))
+                        return;
+                    code += 3;
+                    continue;
+
+                case 41: case 42: case 43: // the same with 24-bit bounds
+                    if (int32_t(PPC_LOAD_U32(self + 16 + (op - 41) * 4)) < int32_t(b1 << 16 | b2 << 8 | b3) ||
+                        int32_t(PPC_LOAD_U32(self + 32 + (op - 41) * 4)) > int32_t(bytes[4] << 16 | bytes[5] << 8 | bytes[6]))
+                        return;
+                    code += 7;
+                    continue;
+
+                case 48 ... 79: Leaf(q.key + (op - 48)); return;
+                case 80: Leaf(q.key + b1); return;
+                case 81: Leaf(q.key + (b1 << 8 | b2)); return;
+                case 82: Leaf(q.key + (b1 << 16 | b2 << 8 | b3)); return;
+                case 83: Leaf(q.key + (b1 << 24 | b2 << 16 | b3 << 8 | bytes[4])); return;
+
+                case 96: case 97: case 98: case 99: code += 2; continue; // properties: this query does not read them
+                case 100: case 101: case 102: case 103: code += 3; continue;
+                case 104: case 105: case 106: case 107: code += 5; continue;
+
+                default: // the original logs "unknown command" and repeats it forever
+                    return;
+                }
+
+                const uint32_t nearCode = code + next + nearOffset;
+                if (end <= low)
+                {
+                    if (start >= high)
+                        return;
+                    code = nearCode;
+                    continue;
+                }
+                if (start < high)
+                    Run(q, nearCode);
+                code += next + farOffset;
+            }
+        }
+    };
+}
+
+// (r3 query, r4 state, r5 bytecode)
+PPC_FUNC(sub_82ABE640)
+{
+    if (PPC_LOAD_U8(0x82D55311) == 0) // Havok's one-time check of its key
+    {
+        __imp__sub_82ABE640(ctx, base);
+        return;
+    }
+
+    const uint32_t state = ctx.r4.u32;
+    MoppBoxQuery::State q;
+    for (uint32_t i = 0; i < 3; i++)
+    {
+        q.end[i] = PPC_LOAD_U32(state + i * 4);
+        q.start[i] = PPC_LOAD_U32(state + 16 + i * 4);
+        q.offset[i] = PPC_LOAD_U32(state + 32 + i * 4);
+    }
+    q.key = PPC_LOAD_U32(state + 44);
+    q.shift = PPC_LOAD_U32(state + 48);
+    MoppBoxQuery{ ctx, base, ctx.r3.u32 }.Run(q, ctx.r5.u32);
+}

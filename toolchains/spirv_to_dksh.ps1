@@ -15,9 +15,10 @@ using System; using System.IO; using System.Linq; using System.Text; using Syste
 public static class DekoPost {
   // byte bases inside ConstMem: VS consts, PS consts, shared consts (+320 = spec constants uint)
   const string VS="0u", PS="4096u", SH="7680u", SPEC="8000u";
+  static bool IsRead(int interpolator){ return interpolator<=8||interpolator==16||interpolator==17; }
   static int Close(string s,int open,char o,char c){int d=0;for(int i=open;i<s.Length;i++){if(s[i]==o)d++;else if(s[i]==c){d--;if(d==0)return i;}}throw new Exception("unbalanced");}
   static List<string> Args(string s){var r=new List<string>();int d=0,st=0;for(int i=0;i<s.Length;i++){char ch=s[i];if(ch=='('||ch=='[')d++;else if(ch==')'||ch==']')d--;else if(ch==','&&d==0){r.Add(s.Substring(st,i-st).Trim());st=i+1;}}r.Add(s.Substring(st).Trim());return r;}
-  public static string Run(string g, bool isFrag, out byte[] remap){ remap=new byte[32]; for(int q=0;q<32;q++)remap[q]=0xFF;
+  public static string Run(string g, bool isFrag, bool depthOnly, out byte[] remap){ remap=new byte[32]; for(int q=0;q<32;q++)remap[q]=0xFF;
     // push constant block -> literal bases
     var pc=Regex.Match(g,@"layout\(push_constant[^)]*\)\s*uniform\s+\w+\s*\{[^}]*\}\s*(\w+);");
     if(pc.Success && !pc.Value.Contains("uint64_t")){ // engine shader: plain push-constant struct -> UBO binding 1
@@ -89,13 +90,14 @@ public static class DekoPost {
     // centroid only matters with MSAA, which the deko3d backend doesn't offer. Suspected (white specks in 4x8 pixel
     // blocks on tiny triangles) of extrapolating attributes; restore it if MSAA is ever enabled.
     if(isFrag) g=Regex.Replace(g,@"\bcentroid in ","in ");
-    // deko3d enables all 8 clip distances, so a shader writing only [0] leaves garbage in the rest and the GPU drops
-    // random triangles: declare and write all 8. 1 (well inside) and not 0, which is right on the clip boundary.
-    g=g.Replace("out float gl_ClipDistance[1];","out float gl_ClipDistance[8];");
+    // 1 (well inside) and not 0, which is right on the clip boundary. Only [0] is written: the backend enables no other
+    // clip distance (Deko3DCommandList::updateClipMask).
     var clip=Regex.Match(g,@"gl_ClipDistance\[0u?\] = (\w+);");
-    if(clip.Success){
-      g=Regex.Replace(g,@"\b"+clip.Groups[1].Value+@" = 0\.0;",clip.Groups[1].Value+" = 1.0;"); // clip plane off
-      g=g.Replace(clip.Value,clip.Value+string.Concat(Enumerable.Range(1,7).Select(i=>" gl_ClipDistance["+i+"] = 1.0;"))); }
+    if(clip.Success) g=Regex.Replace(g,@"\b"+clip.Groups[1].Value+@" = 0\.0;",clip.Groups[1].Value+" = 1.0;"); // clip plane off
+    // Every guest vertex shader writes all 18 interpolators, mostly zeros, and the GPU pays for each on every vertex.
+    // Keep those some pixel shader reads (the frag branch checks); with no pixel shader (shadow map) none are read.
+    if(isFrag){ foreach(Match m in Regex.Matches(g,@"layout\(location = (\d+)\)[^;\n]*\bin ")) if(!IsRead(int.Parse(m.Groups[1].Value))) throw new Exception("pixel shader reads interpolator "+m.Groups[1].Value+": extend IsRead"); }
+    else g=Regex.Replace(g,@"layout\(location = (\d+)\) out (vec4 \w+;)",m=>!depthOnly&&IsRead(int.Parse(m.Groups[1].Value))?m.Value:m.Groups[2].Value);
     if(!isFrag){ var locs=new SortedSet<int>(); foreach(Match m in Regex.Matches(g,@"layout\(location = (\d+)\) (?:centroid )?in ")) locs.Add(int.Parse(m.Groups[1].Value));
       var map=new Dictionary<int,int>(); int k=0; foreach(var l in locs) map[l]=k++;
       g=Regex.Replace(g,@"layout\(location = (\d+)\) in ",m=>"layout(location = "+map[int.Parse(m.Groups[1].Value)]+") in ");
@@ -141,15 +143,16 @@ public static class DekoConv {
       int c; string g=Exec(spirvCross,"\""+spv+"\" --version 460 --vulkan-semantics --flip-vert-y",out c);
       if(c!=0) return "spirv-cross: "+g;
       bool frag=!g.Contains("gl_Position"); string stage=frag?"frag":"vert";
-      byte[] remap; g=DekoPost.Run(g,frag,out remap);
-      string glsl=Path.ChangeExtension(outFile,"."+stage+".glsl"); File.WriteAllText(glsl,g);
-      string raw=outFile+".raw";
-      string r=Exec(uam,"-s "+stage+" -o \""+raw+"\" \""+glsl+"\"",out c);
-      if(c!=0||!File.Exists(raw)) return "uam failed for "+glsl+"\n"+r;
-      byte[] dk=File.ReadAllBytes(raw); File.Delete(raw); if(!keepGlsl) File.Delete(glsl);
-      NoDualIssue(dk);
-      using(var f=new FileStream(outFile,FileMode.Create)){ var w=new BinaryWriter(f);
-        w.Write((uint)0x4B44524D); w.Write((uint)dk.Length); w.Write(remap); w.Write(dk); }
+      // A vertex shader is followed by its depth-only variant.
+      using(var f=new FileStream(outFile,FileMode.Create)) foreach(bool depthOnly in frag?new[]{false}:new[]{false,true}){
+        byte[] remap; string s=DekoPost.Run(g,frag,depthOnly,out remap);
+        string glsl=Path.ChangeExtension(outFile,(depthOnly?".depth.":".")+stage+".glsl"); File.WriteAllText(glsl,s);
+        string raw=outFile+".raw";
+        string r=Exec(uam,"-s "+stage+" -o \""+raw+"\" \""+glsl+"\"",out c);
+        if(c!=0||!File.Exists(raw)) return "uam failed for "+glsl+"\n"+r;
+        byte[] dk=File.ReadAllBytes(raw); File.Delete(raw); if(!keepGlsl) File.Delete(glsl);
+        NoDualIssue(dk);
+        var w=new BinaryWriter(f); w.Write((uint)0x4B44524D); w.Write((uint)dk.Length); w.Write(remap); w.Write(dk); }
       return null;
     }catch(Exception e){ return e.ToString(); } }
   public static int All(string inDir,string outDir,string spirvCross,string uam,bool keepGlsl,int jobs,out string errors){

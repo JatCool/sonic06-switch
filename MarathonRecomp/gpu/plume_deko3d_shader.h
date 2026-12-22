@@ -4,7 +4,8 @@
 //
 // On Switch, createShader() receives either a raw DKSH, or this header followed by a DKSH. The header carries
 // the vertex input remap: uam allows only 16 input locations, so the converter compacts the guest's locations
-// and the backend places the pipeline's vertex attributes accordingly.
+// and the backend places the pipeline's vertex attributes accordingly. A guest vertex shader is followed by a second
+// header and DKSH: the same shader with the position as its only output, for pipelines with no pixel shader.
 //
 // Resource bindings the converted shaders use (per stage):
 //   UBO 0: vertex shader constants   UBO 1: pixel shader constants   UBO 2: shared constants

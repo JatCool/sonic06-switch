@@ -119,9 +119,11 @@ elseif (APPLE)
 elseif (NINTENDO_SWITCH)
     set(MARATHON_RECOMP_OS_CXX_SOURCES
         "os/switch/boot_screen_switch.cpp"
+        "os/switch/bridge_switch.cpp"
         "os/switch/guest_math_switch.cpp"
         "os/switch/havok_guard_switch.cpp"
         "os/switch/heap_guard_switch.cpp"
+        "os/switch/scene_limits_switch.cpp"
         "os/switch/locale_switch.cpp"
         "os/switch/logger_switch.cpp"
         "os/switch/media_switch.cpp"
@@ -392,10 +394,8 @@ elseif (APPLE)
         )
     endif()
 elseif (NINTENDO_SWITCH)
-    CreateVersionString(
-        VERSION_TXT ${VERSION_TXT}
-        OUTPUT_VAR SWITCH_NACP_VERSION
-    )
+    # Version of the Switch edition, shown by the homebrew menu; res/version.txt is upstream's.
+    set(SWITCH_NACP_VERSION "v1.0.0")
 
     add_executable(MarathonRecomp ${MARATHON_RECOMP_CXX_SOURCES})
 
@@ -499,6 +499,11 @@ if (NINTENDO_SWITCH)
     # names that no longer exist are ignored.
     target_link_options(MarathonRecomp PRIVATE "-Wl,--section-ordering-file=${CMAKE_SOURCE_DIR}/switch/section_order.ld")
     set_property(TARGET MarathonRecomp APPEND PROPERTY LINK_DEPENDS "${CMAKE_SOURCE_DIR}/switch/section_order.ld")
+    if (MARATHON_SWITCH_PGO STREQUAL "generate")
+        target_sources(MarathonRecomp PRIVATE "os/switch/pgo_switch.cpp")
+        target_compile_definitions(MarathonRecomp PRIVATE MARATHON_SWITCH_PGO_GENERATE)
+        target_link_libraries(MarathonRecomp PRIVATE gcov)
+    endif()
     # imgui's default "open URL" helper forks and execs; neither exists on Switch.
     target_compile_definitions(MarathonRecomp PRIVATE IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
     set_source_files_properties("${MARATHON_RECOMP_THIRDPARTY_ROOT}/implot/implot.cpp" PROPERTIES
@@ -625,6 +630,9 @@ compile_pixel_shader(copy_depth_ps)
 compile_pixel_shader(downsample_ps)
 compile_vertex_shader(enhanced_burnout_blur_vs)
 compile_pixel_shader(enhanced_burnout_blur_ps)
+if (NINTENDO_SWITCH)
+    compile_pixel_shader(fxaa_ps)
+endif()
 compile_pixel_shader(movie_ps)
 compile_pixel_shader(gamma_correction_ps)
 compile_pixel_shader(imgui_ps)

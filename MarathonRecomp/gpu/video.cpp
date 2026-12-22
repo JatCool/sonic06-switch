@@ -52,6 +52,7 @@
 #define MARATHON_RECOMP
 #include "../../tools/XenosRecomp/XenosRecomp/shader_common.h"
 #include "gpu/shader/shaders.h"
+#include <shader/shader_cache.h>
 #include <utils/atomic_wait.h>
 
 #ifdef _WIN32
@@ -114,7 +115,7 @@ struct SharedConstants
 // and the values get assigned in the pipeline state instead.
 
 static GuestSurface* g_renderTarget;
-GuestSurface* g_depthStencil;
+static GuestSurface* g_depthStencil;
 static RenderFramebuffer* g_framebuffer;
 static RenderViewport g_viewport(0.0f, 0.0f, 1280.0f, 720.0f);
 static PipelineState g_pipelineState;
@@ -292,6 +293,15 @@ static uint32_t g_intermediaryBackBufferTextureHeight;
 static uint32_t g_intermediaryBackBufferTextureDescriptorIndex;
 
 static std::unique_ptr<RenderPipeline> g_gammaCorrectionPipeline;
+
+#ifdef __SWITCH__
+static std::unique_ptr<RenderPipeline> g_fxaaPipeline;
+static std::unique_ptr<RenderTexture> g_fxaaTexture; // changes places with the intermediary back buffer (ApplyFxaa)
+static uint32_t g_fxaaTextureDescriptorIndex;
+static bool g_fxaaApplied; // this frame
+std::atomic<uint32_t> g_switchFxaaFrames;
+std::atomic<uint32_t> g_switchEndCopiesDropped, g_switchDroppedCopiesRead; // see DropUnreadEndCopies
+#endif
 
 std::unique_ptr<RenderDescriptorSet> g_textureDescriptorSet;
 static std::unique_ptr<RenderDescriptorSet> g_samplerDescriptorSet;
@@ -1084,6 +1094,14 @@ static void BeginCommandList()
             g_intermediaryBackBufferTexture = g_device->createTexture(RenderTextureDesc::Texture2D(width, height, 1, BACKBUFFER_FORMAT, RenderTextureFlag::RENDER_TARGET));
             g_textureDescriptorSet->setTexture(g_intermediaryBackBufferTextureDescriptorIndex, g_intermediaryBackBufferTexture.get(), RenderTextureLayout::SHADER_READ);
 
+#ifdef __SWITCH__
+            if (g_fxaaTextureDescriptorIndex == NULL)
+                g_fxaaTextureDescriptorIndex = g_textureDescriptorAllocator.allocate();
+
+            g_fxaaTexture = g_device->createTexture(RenderTextureDesc::Texture2D(width, height, 1, BACKBUFFER_FORMAT, RenderTextureFlag::RENDER_TARGET));
+            g_textureDescriptorSet->setTexture(g_fxaaTextureDescriptorIndex, g_fxaaTexture.get(), RenderTextureLayout::SHADER_READ);
+#endif
+
             g_intermediaryBackBufferTextureWidth = width;
             g_intermediaryBackBufferTextureHeight = height;
 
@@ -1107,6 +1125,9 @@ static void BeginCommandList()
     }
 
     g_backBuffer->layout = RenderTextureLayout::UNKNOWN;
+#ifdef __SWITCH__
+    g_fxaaApplied = false;
+#endif
 
     for (size_t i = 0; i < 16; i++)
     {
@@ -1586,6 +1607,13 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver, bool graphicsApiRetry)
     desc.renderTargetBlend[0] = RenderBlendDesc::Copy();
     desc.renderTargetCount = 1;
     g_gammaCorrectionPipeline = g_device->createGraphicsPipeline(desc);
+
+#ifdef __SWITCH__
+    auto fxaaShader = CREATE_SHADER(fxaa_ps);
+    fxaaShader->setName("fxaa");
+    desc.pixelShader = fxaaShader.get();
+    g_fxaaPipeline = g_device->createGraphicsPipeline(desc);
+#endif
 
     // NOTE: We initially allocate this on host memory to make the installer work, even if the 4 GB memory allocation fails.
     g_backBufferHolder = std::make_unique<GuestSurface>();
@@ -2189,8 +2217,60 @@ static void SetFramebuffer(GuestSurface* renderTarget, GuestSurface* depthStenci
     }
 }
 
+#ifdef __SWITCH__
+// Smooths the edges of the finished 3D frame, once, before anything of the interface is drawn over it: text stays sharp.
+// The result becomes the back buffer, so the frame isn't copied back.
+static void ApplyFxaa()
+{
+    if (g_fxaaApplied || !Config::FXAA || g_fxaaTexture == nullptr || g_backBuffer->texture != g_intermediaryBackBufferTexture.get())
+        return;
+
+    g_fxaaApplied = true;
+    g_switchFxaaFrames++;
+
+    AddBarrier(g_backBuffer, RenderTextureLayout::SHADER_READ);
+    FlushBarriers();
+
+    auto& framebuffer = g_backBuffer->framebuffers[g_fxaaTexture.get()];
+    if (framebuffer == nullptr)
+    {
+        const RenderTexture* texture = g_fxaaTexture.get();
+        RenderFramebufferDesc desc;
+        desc.colorAttachments = &texture;
+        desc.colorAttachmentsCount = 1;
+        framebuffer = g_device->createFramebuffer(desc);
+    }
+
+    auto& commandList = g_commandLists[g_frame];
+    commandList->setFramebuffer(framebuffer.get());
+    commandList->setPipeline(g_fxaaPipeline.get());
+    commandList->setViewports(RenderViewport(0.0f, 0.0f, g_intermediaryBackBufferTextureWidth, g_intermediaryBackBufferTextureHeight));
+    commandList->setScissors(RenderRect(0, 0, g_intermediaryBackBufferTextureWidth, g_intermediaryBackBufferTextureHeight));
+    commandList->setGraphicsPushConstants(0, &g_intermediaryBackBufferTextureDescriptorIndex, 0, sizeof(uint32_t));
+    commandList->drawInstanced(3, 1, 0, 0);
+
+    std::swap(g_intermediaryBackBufferTexture, g_fxaaTexture);
+    std::swap(g_intermediaryBackBufferTextureDescriptorIndex, g_fxaaTextureDescriptorIndex);
+    g_backBuffer->texture = g_intermediaryBackBufferTexture.get();
+    g_backBuffer->layout = RenderTextureLayout::COLOR_WRITE;
+
+    // Same as after the copy passes (ExecutePendingStretchRectCommands).
+    g_framebuffer = nullptr;
+    g_dirtyStates.renderTargetAndDepthStencil = true;
+    g_dirtyStates.viewport = true;
+    g_dirtyStates.pipelineState = true;
+    g_dirtyStates.scissorRect = true;
+    g_dirtyStates.vertexShaderConstants = true;
+    g_dirtyStates.depthBias = true;
+}
+#endif
+
 static void ProcRenderCommand(const RenderCommands::DrawImGui& args)
 {
+#ifdef __SWITCH__
+    ApplyFxaa();
+#endif
+
     // Make sure the backbuffer is the current target.
     AddBarrier(g_backBuffer, RenderTextureLayout::COLOR_WRITE);
     FlushBarriers();
@@ -2470,6 +2550,7 @@ void Video::Present()
 {
     g_readyForCommands = false;
 
+    SubmitMainThreadCommands();
     g_renderQueue.enqueue(RenderCommands::ExecutePendingStretchRectCommands{});
 
     DrawImGui();
@@ -2528,6 +2609,7 @@ void Video::Present()
     if (s_needsResize && !AppMarathonRecomp::ms_IsLoading)
         s_needsResize = !Resize(s_viewportWidth, s_viewportHeight);
 
+    SubmitMainThreadCommands(); // Resize() above sets render targets
     g_renderQueue.enqueue(RenderCommands::BeginCommandList{});
 
     if (Config::FPS >= FPS_MIN && Config::FPS < FPS_MAX)
@@ -2974,6 +3056,10 @@ static void SetRootDescriptor(const UploadAllocation& allocation, size_t index)
 
 static void ProcRenderCommand(const RenderCommands::ExecuteCommandList& cmd)
 {
+#ifdef __SWITCH__
+    ApplyFxaa(); // frames with no interface at all
+#endif
+
     if (g_swapChainValid)
     {
         auto swapChainTexture = g_swapChain->getTexture(g_backBufferIndex);
@@ -3427,6 +3513,9 @@ static void ExecutePendingStretchRectCommands(GuestSurface* renderTarget, GuestS
                     commandList->resolveTexture(texture->texture, surface->texture);
 
                 texture->sourceSurface = nullptr;
+#ifdef __SWITCH__
+                texture->endCopyDropped = false;
+#endif
 
                 // Check if any texture slots had this texture assigned, and make it point back at the original texture.
                 for (uint32_t i = 0; i < std::size(g_textures); i++)
@@ -3450,9 +3539,47 @@ static void ExecutePendingStretchRectCommands(GuestSurface* renderTarget, GuestS
     }
 }
 
+#ifdef __SWITCH__
+// What the frame copied out and didn't read is copied at its end, in case a later frame reads it. The game makes ten such
+// copies a frame and never reads them (run64), 0.3-0.5 ms on the GPU. Drop a copy once the texture's last 60 went unread:
+// textures drawn once and used for long never get there, and a read brings the copies back.
+static void DropUnreadEndCopies(GuestSurface* surface)
+{
+    constexpr uint8_t UnreadCopies = 60;
+
+    auto& textures = surface->destinationTextures;
+    for (auto it = textures.begin(); it != textures.end();)
+    {
+        const auto texture = it->first;
+        if (texture->unreadEndCopies < UnreadCopies)
+        {
+            texture->unreadEndCopies++;
+            ++it;
+            continue;
+        }
+
+        texture->sourceSurface = nullptr;
+        texture->endCopyDropped = true;
+        g_switchEndCopiesDropped++;
+        it = textures.erase(it);
+    }
+}
+#endif
+
 static void ProcRenderCommand(const RenderCommands::ExecutePendingStretchRectCommands& args)
 {
     bool foundAny = false;
+
+#ifdef __SWITCH__
+    for (const auto surface : g_pendingSurfaceCopies)
+    {
+        if (!RenderFormatIsDepth(surface->format))
+        {
+            foundAny |= !surface->destinationTextures.empty(); // depth copies are forgotten below even if all of these are dropped
+            DropUnreadEndCopies(surface);
+        }
+    }
+#endif
 
     for (const auto surface : g_pendingSurfaceCopies)
     {
@@ -3641,6 +3768,15 @@ static void ProcRenderCommand(const RenderCommands::SetTexture& args)
             shouldSetTexture = false;
         }
     }
+
+#ifdef __SWITCH__
+    if (args.texture != nullptr && args.texture->sourceSurface == nullptr)
+    {
+        args.texture->unreadEndCopies = 0;
+        if (std::exchange(args.texture->endCopyDropped, false) && ++g_switchDroppedCopiesRead <= 5)
+            fprintf(stderr, "dropped copy read: texture %ux%u, format %d\n", args.texture->width, args.texture->height, int(args.texture->format));
+    }
+#endif
 
     if (shouldSetTexture)
         SetTextureInRenderThread(args.index, args.texture);
@@ -3868,6 +4004,42 @@ static void ProcRenderCommand(const RenderCommands::AddPipeline& args)
 static constexpr int32_t COMMON_DEPTH_BIAS_VALUE = static_cast<int32_t>((1 << 24) * 0.002f);
 static constexpr float COMMON_SLOPE_SCALED_DEPTH_BIAS_VALUE = 1.0f;
 
+#ifdef __SWITCH__
+std::atomic<uint32_t> g_switchDepthOnlyRestores;
+
+// The console's render memory held one target at a time, so the game copies the frame out and later draws it back
+// (rt_restoration.fxo: color from texture 0, depth from texture 1, into another depth buffer). Here the color target
+// keeps its contents: while the copy is still pending nothing was drawn over it, and only the depth needs drawing.
+static bool RestoresSameColor()
+{
+    const auto shader = g_pipelineState.pixelShader;
+    if (shader == nullptr || shader->shaderCacheEntry == nullptr || shader->shaderCacheEntry->hash != 0x23C64FB76355C7D0 ||
+        g_renderTarget == nullptr || g_textures[0] == nullptr || g_pipelineState.colorWriteEnable == 0)
+        return false;
+
+    // The draw must not change the color: whole surface, no format conversion, no clear waiting to be applied before it.
+    const auto texture = g_textures[0];
+    const auto surface = g_renderTarget;
+    // SharesStorage: the game keeps several surface objects for one place in render memory.
+    const bool same = SharesStorage(texture->sourceSurface, surface) && texture->format == surface->format &&
+        texture->width == surface->width && texture->height == surface->height &&
+        g_viewport.x == 0.0f && g_viewport.y == 0.0f && g_viewport.width == surface->width && g_viewport.height == surface->height &&
+        (surface->variant == nullptr || surface->variant->deferredClearFlags == 0) &&
+        !g_pipelineState.alphaBlendEnable && (g_pipelineState.specConstants & SPEC_CONSTANT_ALPHA_TEST) == 0;
+
+    static bool logged = false;
+    if (!same && !std::exchange(logged, true))
+    {
+        fprintf(stderr, "restore draws color: copy pending %d, format %d/%d, texture %ux%u, surface %ux%u, viewport %g %g %g %g, clear %X, blend %d, spec %X\n",
+            texture->sourceSurface != nullptr, int(texture->format), int(surface->format), texture->width, texture->height, surface->width, surface->height,
+            g_viewport.x, g_viewport.y, g_viewport.width, g_viewport.height, surface->variant != nullptr ? surface->variant->deferredClearFlags : 0,
+            g_pipelineState.alphaBlendEnable, g_pipelineState.specConstants);
+    }
+
+    return same;
+}
+#endif
+
 // Returns false when the draw has to be skipped.
 static bool FlushRenderStateForRenderThread()
 {
@@ -3881,6 +4053,23 @@ static bool FlushRenderStateForRenderThread()
     // Skipped surveys and conditional rendering off (below): the lens flare always draws.
     if (g_pipelineState.enableConditionalSurvey)
         return false;
+
+    // The first draw of the game's interface (csd*.fxo) or text (font.fxo) into the back buffer.
+    if (!g_fxaaApplied && g_renderTarget == g_backBuffer && g_pipelineState.pixelShader != nullptr && g_pipelineState.pixelShader->shaderCacheEntry != nullptr)
+    {
+        const char* filename = g_pipelineState.pixelShader->shaderCacheEntry->filename;
+        if (strstr(filename, "/csd") != nullptr || strstr(filename, "/font") != nullptr)
+            ApplyFxaa();
+    }
+
+    const uint32_t colorWriteEnable = g_pipelineState.colorWriteEnable;
+    const bool depthOnlyRestore = RestoresSameColor();
+    if (depthOnlyRestore)
+    {
+        g_switchDepthOnlyRestores++;
+        g_pipelineState.colorWriteEnable = 0;
+        g_dirtyStates.pipelineState = g_dirtyStates.renderTargetAndDepthStencil = true;
+    }
 #endif
 
     auto renderTarget = g_pipelineState.colorWriteEnable ? g_renderTarget : nullptr;
@@ -4001,6 +4190,11 @@ static bool FlushRenderStateForRenderThread()
 
     g_dirtyStates = DirtyStates(false);
 #ifdef __SWITCH__
+    if (depthOnlyRestore)
+    {
+        g_pipelineState.colorWriteEnable = colorWriteEnable;
+        g_dirtyStates.pipelineState = g_dirtyStates.renderTargetAndDepthStencil = true;
+    }
     g_switchDraws.fetch_add(1, std::memory_order_relaxed);
 #endif
     return true;

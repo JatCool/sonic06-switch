@@ -1,0 +1,8 @@
+// perf54: sub_82848100 (Havok moves a body by a step), recompiled against the native one in guest_math_switch.cpp. See run.sh.
+// argv[2]: optional "from=>to", breaks the native code on purpose.
+const fs=require('fs');const G=process.env.GEN||'out/build/switch-Release/MarathonRecompLib/generated/ppc/';const D='out/analysis/move54/';
+const want=['sub_82848100','sub_82AAFBE8'];let o='';for(const f of fs.readdirSync(G).filter(x=>/^ppc_recomp\.\d+\.cpp$/.test(x))){const t=fs.readFileSync(G+f,'utf8');for(const n of want){const m=t.match(new RegExp(`PPC_FUNC_IMPL\\(__imp__${n}\\) \\{[\\s\\S]*?\\n\\}`));if(m)o=m[0].replace(`PPC_FUNC_IMPL(__imp__${n})`,`PPC_FUNC(${n}_o)`).replace('sub_82AAFBE8(ctx','sub_82AAFBE8_o(ctx')+'\n'+o}}
+const s=fs.readFileSync('MarathonRecomp/os/switch/guest_math_switch.cpp','utf8').replace(/\r\n/g,'\n');const cut=(a,b)=>{const i=s.indexOf(a),j=b?s.indexOf(b,i):s.length;if(i<0||j<0)throw a;return s.slice(i,j)};
+let n=cut('static inline simde_float32x4_t LoadGuestVec4','// *result = a * b (row vectors)')+cut('namespace\n{\n    using Vec','    struct Gsk').replace(/\n[^\n]*\/\/[^\n]*(?:\n    \/\/[^\n]*)*$/,'\n')+'}\n'+cut('// Havok: moves one body by a step').replace('PPC_FUNC(sub_82848100)','PPC_FUNC(sub_82848100_n)');
+if(process.argv[2]){const [a,b]=process.argv[2].split('=>');if(n.split(a).length!==2)throw 'mutation: '+a;n=n.replace(a,()=>b)}
+fs.writeFileSync(D+(process.argv[3]||'t.cpp'),fs.readFileSync('switch/analysis/heap45/head.inc','utf8').replace('../gen42/on/','')+'\n#include <arm/neon.h>\n#include <bit>\n#include <cmath>\nPPC_FUNC(sub_82AAFBE8_o);\n'+o+n+fs.readFileSync('switch/analysis/move54/test.inc','utf8'));
