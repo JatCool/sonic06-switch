@@ -306,6 +306,15 @@ int main(int argc, char *argv[])
         }
     }
 
+#ifdef __SWITCH__
+    // The options menu restarts the game to apply a new language: don't ask again then.
+    if (!AppMarathonRecomp::ms_BootDirectlyToTitle)
+    {
+        ImFontAtlasSnapshot::Init();
+        InstallerWizard::RunLanguageMenu();
+    }
+#endif
+
     LOGN_WARNING("Start Guest Thread");
     LOGN_WARNING(modulePath.string());
 

@@ -492,7 +492,7 @@ void AchievementMenu::Open(Sonicteam::MainMenuTask* pMainMenuTask)
 
     g_achievements.clear();
 
-    for (auto& achievement : g_xdbfWrapper.GetAchievements((EXDBFLanguage)Config::Language.Value))
+    for (auto& achievement : g_xdbfWrapper.GetAchievements((EXDBFLanguage)GetGameLanguage()))
     {
         achievement.LockedDesc = xdbf::FixInvalidSequences(achievement.LockedDesc);
 

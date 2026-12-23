@@ -2,6 +2,7 @@
 #include <kernel/xdbf.h>
 #include <locale/locale.h>
 #include <os/locale.h>
+#include <patches/ukrainian_patches.h>
 #include <res/font/im_font_atlas.bin.h>
 #include <res/font/im_font_atlas.dds.h>
 #include <user/config.h>
@@ -261,17 +262,12 @@ void ImFontAtlasSnapshot::Init(bool in_isInstaller)
     IM_DELETE(io.Fonts);
     io.Fonts = ImFontAtlasSnapshot::Load();
 
-    FontTexture = LoadTexture
-    (
-        decompressZstd
-        (
-            g_im_font_atlas_texture,
-            g_im_font_atlas_texture_uncompressed_size
-        )
-        .get(),
+    const auto fontTexture = decompressZstd(g_im_font_atlas_texture, g_im_font_atlas_texture_uncompressed_size);
+    std::vector<uint8_t> dds(fontTexture.get(), fontTexture.get() + g_im_font_atlas_texture_uncompressed_size);
 
-        g_im_font_atlas_texture_uncompressed_size
-    );
+    Ukrainian::AddGlyphs(*io.Fonts, dds);
+
+    FontTexture = LoadTexture(dds.data(), dds.size());
 #else
     io.Fonts->AddFontDefault();
 

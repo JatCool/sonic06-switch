@@ -894,7 +894,7 @@ uint32_t ExGetXConfigSetting(uint16_t Category, uint16_t Setting, void* Buffer, 
 
             // XCONFIG_USER_LANGUAGE
         case 0x0009:
-            data[0] = ByteSwap((uint32_t)Config::Language.Value);
+            data[0] = ByteSwap((uint32_t)GetGameLanguage());
             break;
 
             // XCONFIG_USER_VIDEO_FLAGS

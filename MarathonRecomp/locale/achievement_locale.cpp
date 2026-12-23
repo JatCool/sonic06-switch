@@ -1,5 +1,6 @@
 #include <user/config.h>
 #include <locale/achievement_locale.h>
+#include <patches/ukrainian_patches.h>
 
 std::unordered_map<int, std::unordered_map<ELanguage, AchievementLocale>> g_achLocale =
 {
@@ -1271,6 +1272,30 @@ std::unordered_map<int, std::unordered_map<ELanguage, AchievementLocale>> g_achL
 
 AchievementLocale& GetAchievementLocale(const int key)
 {
+    if (Config::Language == ELanguage::Ukrainian)
+    {
+        static auto s_ukrainian = []
+        {
+            std::unordered_map<int, AchievementLocale> result;
+
+            for (auto& [id, locale] : g_achLocale)
+            {
+                const auto name = std::to_string(id);
+                const auto pName = Ukrainian::Find("achievements", name);
+                const auto pLockedDesc = Ukrainian::Find("achievements", name + " locked");
+                const auto pUnlockedDesc = Ukrainian::Find("achievements", name + " unlocked");
+
+                if (pName && pLockedDesc && pUnlockedDesc)
+                    result[id] = { *pName, *pLockedDesc, *pUnlockedDesc };
+            }
+
+            return result;
+        }();
+
+        if (const auto it = s_ukrainian.find(key); it != s_ukrainian.end())
+            return it->second;
+    }
+
     auto localeFindResult = g_achLocale.find(key);
 
     if (localeFindResult != g_achLocale.end())

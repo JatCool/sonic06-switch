@@ -847,6 +847,11 @@ static void DrawOptions(ImVec2 min, ImVec2 max)
 
         case OptionsMenuCategory::Video:
         {
+#ifdef __SWITCH__ // the rest is fixed: see Video::CreateHostDevice and RenderResolution::GetInternalSize
+            DrawOption(rowCount++, &Config::DockedMode, true);
+            DrawOption(rowCount++, &Config::Brightness, true);
+            DrawOption(rowCount++, &Config::CutsceneAspectRatio, true);
+#else
             DrawOption(rowCount++, &Config::WindowSize, !Config::Fullscreen,
                 &Localise("Options_Desc_NotAvailableFullscreen"),
                 0, 0, (int)GameWindow::s_windowModes.size() - 1, false);
@@ -865,17 +870,14 @@ static void DrawOptions(ImVec2 min, ImVec2 max)
             DrawOption(rowCount++, &Config::VSync, true);
             // TODO DrawOption(rowCount++, &Config::FPS, true, nullptr, FPS_MIN, 120, FPS_MAX);
             DrawOption(rowCount++, &Config::Brightness, true);
-#ifdef __SWITCH__
-            DrawOption(rowCount++, &Config::FXAA, true); // the GPU backend has no MSAA
-#else
             DrawOption(rowCount++, &Config::AntiAliasing, Config::AntiAliasing.InaccessibleValues.size() != 3, &Localise("Options_Desc_NotAvailableHardware"));
             DrawOption(rowCount++, &Config::TransparencyAntiAliasing, Config::AntiAliasing != EAntiAliasing::Off, &Localise("Options_Desc_NotAvailableMSAA"));
-#endif
             DrawOption(rowCount++, &Config::ShadowResolution, true);
             DrawOption(rowCount++, &Config::ReflectionResolution, true);
             DrawOption(rowCount++, &Config::RadialBlur, true);
             DrawOption(rowCount++, &Config::CutsceneAspectRatio, true);
             DrawOption(rowCount++, &Config::UIAlignmentMode, true);
+#endif
 
             break;
         }

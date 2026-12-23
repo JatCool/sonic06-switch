@@ -1,0 +1,2 @@
+# Without this git takes a .bin with no zero bytes at its start for text and changes its line ends.
+*.bin binary

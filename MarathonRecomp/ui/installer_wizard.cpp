@@ -37,6 +37,7 @@ static constexpr float COMMON_FADE_TIME = 25.0f;
 
 static constexpr float NAV_BUTTON_OFFSET_Y = 39.0f;
 static constexpr float NAV_BUTTON_MARGIN = 48.0f;
+static constexpr float LANGUAGE_BUTTON_MARGIN = 42.0f; // seven of them have to fit below the text
 
 static CommonMenu g_commonMenu{};
 
@@ -53,6 +54,7 @@ static double g_alphaMotion{};
 static bool g_isIntroAnim{ true };
 static bool g_isDisappearing{};
 static bool g_isQuitting{};
+static bool g_isLanguageMenu{};
 
 static std::filesystem::path g_installPath{};
 static std::filesystem::path g_gameSourcePath{};
@@ -104,7 +106,8 @@ const char* g_languageText[] =
     "Deutsch",  // German
     "Français", // French
     "Español",  // Spanish
-    "Italiano"  // Italian
+    "Italiano",  // Italian
+    "Українська" // Ukrainian
 };
 
 const ELanguage g_languageEnum[] =
@@ -114,7 +117,8 @@ const ELanguage g_languageEnum[] =
     ELanguage::German,
     ELanguage::French,
     ELanguage::Spanish,
-    ELanguage::Italian
+    ELanguage::Italian,
+    ELanguage::Ukrainian
 };
 
 const char* g_dlcText[] =
@@ -397,7 +401,7 @@ static void SetCurrentPage(WizardPage page)
     g_currentPage = page;
     g_cursorArrowsTime = ImGui::GetTime();
 
-    if (g_currentPage == WizardPage::InstallSucceeded)
+    if (g_currentPage == WizardPage::InstallSucceeded || g_isLanguageMenu)
     {
         ButtonWindow::Open("Button_Select");
     }
@@ -741,7 +745,7 @@ static void CheckCancelAction()
     
     g_currentCursorBack = false;
 
-    if (g_currentPage == WizardPage::InstallSucceeded)
+    if (g_currentPage == WizardPage::InstallSucceeded || g_isLanguageMenu)
     {
         // Nothing to back out on this page.
         return;
@@ -979,7 +983,8 @@ static bool DrawButton(ImVec2 pos, const char* text, bool& isHovered, bool isEna
 
     auto isPressed = false;
 
-    isHovered = PushCursorRect(edgeMin, fadeMax, isPressed, isDefault);
+    // The areas of neighbouring language buttons must not overlap: moving down skipped every second one.
+    isHovered = PushCursorRect(edgeMin, { fadeMax.x, edgeMin.y + Scale(LANGUAGE_BUTTON_MARGIN - 2.0f, true) }, isPressed, isDefault);
 
     if (isPressed)
         Game_PlaySound(isEnabled ? "main_deside" : "cannot_deside");
@@ -1016,28 +1021,33 @@ static void DrawSource(ImVec2 pos, const char* text, bool isEnabled)
     }
 }
 
-static ImVec2 GetNavButtonPosition(ImVec2 originMin, ImVec2 originMax, int index)
+static ImVec2 GetNavButtonPosition(ImVec2 originMin, ImVec2 originMax, int index, float margin = NAV_BUTTON_MARGIN)
 {
-    return { originMin.x, originMax.y - Scale(NAV_BUTTON_OFFSET_Y + (NAV_BUTTON_MARGIN * index), true) };
+    return { originMin.x, originMax.y - Scale(NAV_BUTTON_OFFSET_Y + (margin * index), true) };
 }
 
 static void DrawSelectLanguagePage(ImVec2 originMin, ImVec2 originMax)
 {
-    auto languageBtnIdx = 5;
+    auto languageBtnIdx = int(std::size(g_languageEnum)) - 1;
 
     for (auto& language : g_languageEnum)
     {
         auto isHovered = Config::Language == language;
-        auto isPressed = DrawButton(GetNavButtonPosition(originMin, originMax, languageBtnIdx), g_languageText[int(language) - 1], isHovered, true);
+        auto isPressed = DrawButton(GetNavButtonPosition(originMin, originMax, languageBtnIdx, LANGUAGE_BUTTON_MARGIN), g_languageText[int(language) - 1], isHovered, true);
 
         if (isHovered)
         {
             Config::Language = language;
-            g_commonMenu.SetTitle(Localise("Installer_Header_Installer"), false);
+            g_commonMenu.SetTitle(Localise(g_isLanguageMenu ? "Installer_Header_Language" : "Installer_Header_Installer"), false);
         }
 
         if (isPressed)
-            SetCurrentPage(WizardPage::Introduction);
+        {
+            if (g_isLanguageMenu)
+                LeaveInstallerWizard();
+            else
+                SetCurrentPage(WizardPage::Introduction);
+        }
 
         languageBtnIdx--;
     }
@@ -1217,7 +1227,8 @@ void InstallerWizard::Draw()
 
     g_commonMenu.Draw();
 
-    DrawMusicCredits();
+    if (!g_isLanguageMenu)
+        DrawMusicCredits();
 
     auto containerWidth = Scale(640, true);
     auto containerHeight = Scale(405, true);
@@ -1413,6 +1424,49 @@ void InstallerWizard::Shutdown()
     g_upTexSonicNextDev.reset();
 }
 
+static void RunWizard()
+{
+    SetCurrentPage(g_firstPage);
+
+    InstallerWizard::s_isVisible = true;
+
+    while (InstallerWizard::s_isVisible)
+    {
+        Video::WaitOnSwapChain();
+
+        if (EmbeddedPlayer::s_isActive)
+            EmbeddedPlayer::PlayMusic();
+
+        // Guarantee that one controller is initialised.
+        // We'll rely on SDL's event loop to get the controller events.
+        XAMINPUT_STATE inputState{};
+        HID::GetState(0, &inputState);
+
+        SDL_PumpEvents();
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+        GameWindow::Update();
+        Video::Present();
+    }
+
+    Fader::FadeIn(0);
+    ButtonWindow::Close();
+}
+
+void InstallerWizard::RunLanguageMenu()
+{
+    // The embedded player stays off: SDL has no audio driver on Switch, and the game's own one isn't running yet.
+    g_isLanguageMenu = true;
+    g_firstPage = WizardPage::SelectLanguage;
+    g_commonMenu.SetTitle(Localise("Installer_Header_Language"), false);
+
+    const auto it = std::find(std::begin(g_languageEnum), std::end(g_languageEnum), Config::Language.Value);
+    g_currentCursorIndex = it != std::end(g_languageEnum) ? int(it - std::begin(g_languageEnum)) : 0;
+
+    RunWizard();
+    Config::Save();
+    InstallerWizard::Shutdown();
+}
+
 bool InstallerWizard::Run(std::filesystem::path installPath, bool skipGame)
 {
     g_installPath = installPath;
@@ -1430,28 +1484,7 @@ bool InstallerWizard::Run(std::filesystem::path installPath, bool skipGame)
         g_firstPage = WizardPage::SelectDLC;
     }
 
-    SetCurrentPage(g_firstPage);
-
-    s_isVisible = true;
-
-    while (s_isVisible)
-    {
-        Video::WaitOnSwapChain();
-        EmbeddedPlayer::PlayMusic();
-
-        // Guarantee that one controller is initialised.
-        // We'll rely on SDL's event loop to get the controller events.
-        XAMINPUT_STATE inputState{};
-        HID::GetState(0, &inputState);
-
-        SDL_PumpEvents();
-        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
-        GameWindow::Update();
-        Video::Present();
-    }
-
-    Fader::FadeIn(0);
-    ButtonWindow::Close();
+    RunWizard();
 #ifndef __SWITCH__
     NFD_Quit();
 #endif

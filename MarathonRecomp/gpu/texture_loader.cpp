@@ -4,7 +4,9 @@
 #include <decompressor.h>
 #include <kernel/function.h>
 #include <kernel/memory.h>
+#include <patches/ukrainian_patches.h>
 #include <res/bc_diff/button_bc_diff.bin.h>
+#include <res/localization/uk_textures.bin.h>
 #ifdef __SWITCH__
 #include <res/bc_diff/button_bc_diff_switch.bin.h>
 #include <res/bc_diff/button_bc_diff_switch_gameplay.bin.h>
@@ -422,10 +424,11 @@ std::unique_ptr<GuestTexture> LoadTexture(const uint8_t* data, size_t dataSize, 
     return nullptr;
 }
 
-static std::unique_ptr<GuestTexture> LoadPatchedTexture(uint8_t* buttonBcDiff, XXH64_hash_t hash, const uint8_t* data, uint32_t dataSize)
+// Returns the patched DDS, or an empty vector if there is no patch for it.
+static std::vector<uint8_t> PatchTextureData(uint8_t* bcDiff, XXH64_hash_t hash, const uint8_t* data, uint32_t dataSize)
 {
-    auto header = reinterpret_cast<BlockCompressionDiffPatchHeader*>(buttonBcDiff);
-    auto entries = reinterpret_cast<BlockCompressionDiffPatchEntry*>(buttonBcDiff + header->entriesOffset);
+    auto header = reinterpret_cast<BlockCompressionDiffPatchHeader*>(bcDiff);
+    auto entries = reinterpret_cast<BlockCompressionDiffPatchEntry*>(bcDiff + header->entriesOffset);
     auto end = entries + header->entryCount;
 
     auto findResult = std::lower_bound(entries, end, hash, [](BlockCompressionDiffPatchEntry& lhs, XXH64_hash_t rhs)
@@ -434,23 +437,45 @@ static std::unique_ptr<GuestTexture> LoadPatchedTexture(uint8_t* buttonBcDiff, X
     });
 
     if (findResult == end || findResult->hash != hash)
-        return nullptr;
+        return {};
 
+    auto patch = reinterpret_cast<BlockCompressionDiffPatch*>(bcDiff + findResult->patchesOffset);
+
+    std::vector<uint8_t> patchedCopy(data, data + dataSize);
+
+    for (size_t i = 0; i < findResult->patchCount; i++)
     {
-        auto patch = reinterpret_cast<BlockCompressionDiffPatch*>(buttonBcDiff + findResult->patchesOffset);
-
-        const auto patchedCopy = std::make_unique<uint8_t[]>(dataSize);
-        memcpy(patchedCopy.get(), data, dataSize);
-
-        for (size_t i = 0; i < findResult->patchCount; i++)
-        {
-            assert(patch->destinationOffset + patch->patchBytesSize <= dataSize);
-            memcpy(patchedCopy.get() + patch->destinationOffset, buttonBcDiff + patch->patchBytesOffset, patch->patchBytesSize);
-            ++patch;
-        }
-
-        return LoadTexture(patchedCopy.get(), dataSize);
+        assert(patch->destinationOffset + patch->patchBytesSize <= dataSize);
+        memcpy(patchedCopy.data() + patch->destinationOffset, bcDiff + patch->patchBytesOffset, patch->patchBytesSize);
+        ++patch;
     }
+
+    return patchedCopy;
+}
+
+static std::unique_ptr<GuestTexture> LoadPatchedTexture(uint8_t* buttonBcDiff, XXH64_hash_t hash, const uint8_t* data, uint32_t dataSize)
+{
+    const auto patchedCopy = PatchTextureData(buttonBcDiff, hash, data, dataSize);
+
+    return patchedCopy.empty() ? nullptr : LoadTexture(patchedCopy.data(), dataSize);
+}
+
+// The game's fonts with Ukrainian letters, its baked labels in Ukrainian, or an empty vector for any other texture.
+static std::vector<uint8_t> PatchUkrainianTexture(const uint8_t* data, uint32_t dataSize)
+{
+    if (!Ukrainian::IsActive())
+        return {};
+
+    const auto hash = XXH3_64bits(data, dataSize);
+    auto result = Ukrainian::PatchFontTexture(hash, data, dataSize);
+
+    if (result.empty())
+    {
+        static const std::unique_ptr<uint8_t[]> s_labels = decompressZstd(g_uk_textures, g_uk_textures_uncompressed_size);
+        result = PatchTextureData(s_labels.get(), hash, data, dataSize);
+    }
+
+    return result;
 }
 
 void DiffPatchTexture(GuestTexture& texture, const uint8_t* data, uint32_t dataSize)
@@ -481,7 +506,9 @@ static uint32_t D3DXCreateTextureFromFileInMemoryEx_Impl(
     if (!texture)
         return D3DXBERR_OUTOFMEMORY;
 
-    if (!LoadTexture(*texture, static_cast<const uint8_t*>(pSrcData), SrcDataSize, {}))
+    const auto ukrainian = PatchUkrainianTexture(static_cast<const uint8_t*>(pSrcData), SrcDataSize);
+
+    if (!LoadTexture(*texture, ukrainian.empty() ? static_cast<const uint8_t*>(pSrcData) : ukrainian.data(), SrcDataSize, {}))
     {
         g_memory.FreePhysical(texture);
         return D3DXXBERR_INVALIDDATA;

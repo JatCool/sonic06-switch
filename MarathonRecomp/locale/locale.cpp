@@ -1,5 +1,6 @@
 #include <user/config.h>
 #include <locale/locale.h>
+#include <patches/ukrainian_patches.h>
 
 /*
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!! LOCALISATION NOTES !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -284,6 +285,16 @@ std::unordered_map<std::string_view, std::unordered_map<ELanguage, std::string>>
     },
     {
         "Options_Message_Restart",
+#ifdef __SWITCH__ // the game can only close itself there
+        {
+            { ELanguage::English,  "The game has to close to apply the following\nchanges. Start it again afterwards. OK?\n" },
+            { ELanguage::Japanese, "以下の変更を適用するには\nゲームを終了して、もう一度起動してください\n終了してもよろしいですか？\n" },
+            { ELanguage::German,   "Das Spiel muss beendet und neu gestartet werden,\num folgende Änderungen anzuwenden. OK?\n" },
+            { ELanguage::French,   "Le jeu doit se fermer pour appliquer les\nmodifications suivantes. Relancez-le ensuite. OK ?\n" },
+            { ELanguage::Spanish,  "El juego debe cerrarse para aplicar los\nsiguientes cambios. Ábrelo de nuevo después. ¿OK?\n" },
+            { ELanguage::Italian,  "Il gioco deve chiudersi per applicare le\nseguenti modifiche. Poi avvialo di nuovo. OK?\n" }
+        }
+#else
         {
             { ELanguage::English,  "The game needs to restart to apply\nthe following changes. OK?\n" },
             { ELanguage::Japanese, "以下の変更を適用するには\nゲームを再起動する必要があります\nよろしいですか？\n" },
@@ -292,6 +303,7 @@ std::unordered_map<std::string_view, std::unordered_map<ELanguage, std::string>>
             { ELanguage::Spanish,  "Se necesita reiniciar el juego para\naplicar los siguientes cambios. ¿OK?\n" },
             { ELanguage::Italian,  "Il gioco deve essere riavviato per\napplicare le seguenti modifiche. OK?\n" }
         }
+#endif
     },
     {
         "MainMenu_GoldMedalResults_Name",
@@ -408,6 +420,18 @@ std::unordered_map<std::string_view, std::unordered_map<ELanguage, std::string>>
             { ELanguage::French,   "INSTALLATION" },
             { ELanguage::Spanish,  "INSTALANDO" },
             { ELanguage::Italian,  "INSTALLANDO" },
+        }
+    },
+    {
+        // Notes: title of the language menu shown before the game starts.
+        "Installer_Header_Language",
+        {
+            { ELanguage::English,  "LANGUAGE" },
+            { ELanguage::Japanese, "言語" },
+            { ELanguage::German,   "SPRACHE" },
+            { ELanguage::French,   "LANGUE" },
+            { ELanguage::Spanish,  "IDIOMA" },
+            { ELanguage::Italian,  "LINGUA" }
         }
     },
     {
@@ -1097,8 +1121,19 @@ std::unordered_map<std::string_view, std::unordered_map<ELanguage, std::string>>
     }
 };
 
+ELanguage GetGameLanguage()
+{
+    return Config::Language == ELanguage::Ukrainian ? ELanguage::English : Config::Language.Value;
+}
+
 std::string& Localise(const std::string_view& key)
 {
+    if (Config::Language == ELanguage::Ukrainian)
+    {
+        if (const auto pText = Ukrainian::Find("port", key))
+            return *pText;
+    }
+
     auto localeFindResult = g_locale.find(key);
 
     if (localeFindResult != g_locale.end())

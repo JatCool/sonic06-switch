@@ -732,6 +732,9 @@ ImU32 ColourLerp(ImU32 c0, ImU32 c1, float t)
 
 void DrawVersionString(const ImU32 colour)
 {
+#ifdef __SWITCH__
+    static constexpr const char* g_versionString = SWITCH_EDITION_VERSION; // res/version.txt is upstream's
+#endif
     auto& res = ImGui::GetIO().DisplaySize;
     auto  drawList = ImGui::GetBackgroundDrawList();
 

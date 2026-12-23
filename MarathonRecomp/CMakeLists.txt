@@ -193,6 +193,7 @@ set(MARATHON_RECOMP_PATCHES_CXX_SOURCES
     "patches/player_patches.cpp"
     "patches/SaveDataTask_patches.cpp"
     "patches/text_patches.cpp"
+    "patches/ukrainian_patches.cpp"
     "patches/TitleTask_patches.cpp"
     "patches/ui_toggle_listener.cpp"
     "patches/video_patches.cpp"
@@ -394,10 +395,11 @@ elseif (APPLE)
         )
     endif()
 elseif (NINTENDO_SWITCH)
-    # Version of the Switch edition, shown by the homebrew menu; res/version.txt is upstream's.
-    set(SWITCH_NACP_VERSION "v1.0.1")
+    # Version of the Switch edition, shown by the homebrew menu and the port's menus; res/version.txt is upstream's.
+    set(SWITCH_NACP_VERSION "v1.1.0")
 
     add_executable(MarathonRecomp ${MARATHON_RECOMP_CXX_SOURCES})
+    set_source_files_properties("ui/imgui_utils.cpp" PROPERTIES COMPILE_DEFINITIONS "SWITCH_EDITION_VERSION=\"${SWITCH_NACP_VERSION}\"")
 
     nx_generate_nacp(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MarathonRecomp.nacp"
@@ -632,6 +634,7 @@ compile_vertex_shader(enhanced_burnout_blur_vs)
 compile_pixel_shader(enhanced_burnout_blur_ps)
 if (NINTENDO_SWITCH)
     compile_pixel_shader(fxaa_ps)
+    compile_pixel_shader(upscale_ps)
 endif()
 compile_pixel_shader(movie_ps)
 compile_pixel_shader(gamma_correction_ps)
@@ -689,6 +692,9 @@ if (NINTENDO_SWITCH)
     BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/bc_diff/button_bc_diff_switch.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/bc_diff/button_bc_diff_switch.bin" ARRAY_NAME "g_button_bc_diff_switch" COMPRESSION_TYPE "zstd")
     BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/bc_diff/button_bc_diff_switch_gameplay.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/bc_diff/button_bc_diff_switch_gameplay.bin" ARRAY_NAME "g_button_bc_diff_switch_gameplay" COMPRESSION_TYPE "zstd")
 endif()
+BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${PROJECT_SOURCE_DIR}/../switch/localization/uk_fonts.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/localization/uk_fonts.bin" ARRAY_NAME "g_uk_fonts" COMPRESSION_TYPE "zstd")
+BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${PROJECT_SOURCE_DIR}/../switch/localization/uk_text.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/localization/uk_text.bin" ARRAY_NAME "g_uk_text" COMPRESSION_TYPE "zstd")
+BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${PROJECT_SOURCE_DIR}/../switch/localization/uk_textures.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/localization/uk_textures.bin" ARRAY_NAME "g_uk_textures" COMPRESSION_TYPE "zstd")
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/font/im_font_atlas.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/font/im_font_atlas.bin" ARRAY_NAME "g_im_font_atlas" COMPRESSION_TYPE "zstd")
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/font/im_font_atlas.dds" DEST_FILE "${RESOURCES_OUTPUT_PATH}/font/im_font_atlas.dds" ARRAY_NAME "g_im_font_atlas_texture" COMPRESSION_TYPE "zstd")
 BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/common/button_window.dds" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/common/button_window.dds" ARRAY_NAME "g_button_window" COMPRESSION_TYPE "zstd")
@@ -720,7 +726,7 @@ if (APPLE)
 else()
     BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/game_icon.bmp" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/game_icon.bmp" ARRAY_NAME "g_game_icon")
     if (NINTENDO_SWITCH) # boot screen (os/switch/boot_screen_switch.cpp)
-        BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${RESOURCES_SOURCE_PATH}/images/game_icon_256.bmp" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/game_icon_256.bmp" ARRAY_NAME "g_game_icon_256")
+        BIN2C(TARGET_OBJ MarathonRecomp SOURCE_FILE "${PROJECT_SOURCE_DIR}/../switch/boot_screen/boot_screen.bin" DEST_FILE "${RESOURCES_OUTPUT_PATH}/images/boot_screen.bin" ARRAY_NAME "g_boot_screen" COMPRESSION_TYPE "zstd")
     endif()
 endif()
 

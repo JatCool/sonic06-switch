@@ -144,7 +144,7 @@ PPC_FUNC(sub_82617570)
         "_Italian"
     };
 
-    const auto suffixIndex = int(Config::Language.Value);
+    const auto suffixIndex = int(GetGameLanguage());
 
     if (suffixIndex > 0)
     {

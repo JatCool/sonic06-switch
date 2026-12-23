@@ -1,5 +1,6 @@
 #pragma once
 
+#include <api/Marathon.h>
 #include <xxHashMap.h>
 
 struct ReplacementMessage
@@ -11,6 +12,9 @@ struct ReplacementMessage
 class TextPatches
 {
 public:
+    // For code that takes a card out of the book itself, past the hook of sub_825ECB48.
+    static void Translate(Sonicteam::TextBook& rTextBook, const char* pKey);
+
     static inline xxHashMap<const char*> s_redirectedMessages
     {
         { HashStr("msg_deviceselect"),     "msg_retry" },       // Replace "Select storage device." text with "Retry" for alert windows.

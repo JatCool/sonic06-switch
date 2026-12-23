@@ -2,7 +2,7 @@
 
 Підсумок версії 1.0 (збірки perf30-perf63, 2026-12-20…22) для повторного використання: у цьому форку, в інших іграх на XenonRecomp (особливо з Havok) і
 взагалі в рекомпіляціях PowerPC → AArch64. Хроніка з усіма вимірами — [SWITCH_PERF_PLAN.md](SWITCH_PERF_PLAN.md), стан і робочий цикл —
-[SWITCH_HANDOFF.md](SWITCH_HANDOFF.md). Скрипти й тести — [`switch/analysis/`](../switch/analysis/README.md).
+[SWITCH_HANDOFF.md](SWITCH_HANDOFF.md), будова порту зі схемами — [SWITCH_ARCHITECTURE.md](SWITCH_ARCHITECTURE.md). Скрипти й тести — [`switch/analysis/`](../switch/analysis/README.md).
 
 ## Коротко
 1. Спершу гра має запуститись і правильно малювати, потім **виміряти, хто тримає кадр**, і лише тоді оптимізувати. Половина «очевидних» ідей не дала нічого.

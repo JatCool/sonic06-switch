@@ -48,7 +48,11 @@ static uint32_t GetShadowResolution()
 
 BufferSize RenderResolution::GetInternalSize()
 {
+#ifdef __SWITCH__
+    return { 1280, 720 }; // docked too: the game's last pass stretches it to the 1920x1080 back buffer
+#else
     return { ScaleDimension(Video::s_viewportWidth, Config::ResolutionScale), ScaleDimension(Video::s_viewportHeight, Config::ResolutionScale) };
+#endif
 }
 
 std::optional<BufferSize> RenderResolution::FindBufferSize(std::string_view name, const char* pBlockName)
@@ -67,6 +71,11 @@ std::optional<BufferSize> RenderResolution::FindBufferSize(std::string_view name
     {
         uint32_t divisor = 0;
         std::from_chars(name.data() + 14, name.data() + name.size(), divisor);
+
+#ifdef __SWITCH__
+        if (divisor != 0)
+            return BufferSize { internalSize.Width / divisor, internalSize.Height / divisor };
+#endif
 
         if (divisor != 0)
             return BufferSize { Video::s_viewportWidth / divisor, Video::s_viewportHeight / divisor };

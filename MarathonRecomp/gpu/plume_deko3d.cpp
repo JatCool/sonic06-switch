@@ -352,12 +352,12 @@ namespace plume
     // Raises the CPU and GPU to clocks Nintendo itself uses (CPU boost mode, handheld GPU maximum); never lowers them.
     // The system drops them again after sleep, so it's re-checked every second, but only re-applied a few times: a
     // sys-clk profile with other values has to win.
-    static uint32_t g_clockMHz[2]; // cpu, gpu; for the perf line
+    static uint32_t g_clockMHz[3]; // cpu, gpu, memory; for the perf line
 
     static void RaiseClocks()
     {
         struct Module { PcvModuleId id; uint32_t hz; const char *name; ClkrstSession session; bool open; int raises; };
-        static Module s_modules[] = { { PcvModuleId_CpuBus, 1785000000, "cpu" }, { PcvModuleId_GPU, 460800000, "gpu" } };
+        static Module s_modules[] = { { PcvModuleId_CpuBus, 1785000000, "cpu" }, { PcvModuleId_GPU, 460800000, "gpu" }, { PcvModuleId_EMC, 0, "memory" } }; // memory: only read
         static Result s_init = clkrstInitialize();
         static bool s_reported = false;
         if (R_FAILED(s_init))
@@ -555,7 +555,7 @@ namespace plume
                 // Taken together with the frame count: printing to the card takes time, and frames keep coming.
                 const uint64_t perfEnd = armGetSystemTick();
                 double seconds = armTicksToNs(perfEnd - perfStart) / 1e9;
-                fprintf(stderr, "perf: %.1f fps; cpu %u gpu %u MHz; ms per frame in:", frames / seconds, g_clockMHz[0], g_clockMHz[1]);
+                fprintf(stderr, "perf: %.1f fps; cpu %u gpu %u memory %u MHz; ms per frame in:", frames / seconds, g_clockMHz[0], g_clockMHz[1], g_clockMHz[2]);
                 for (int op = 0; op < DkOp_Count; op++)
                 {
                     uint64_t ticks = g_dkOpTicks[op];
@@ -2164,7 +2164,7 @@ namespace plume
 
     struct Deko3DSwapChain : RenderSwapChain
     {
-        static constexpr uint32_t Width = 1280, Height = 720;
+        uint32_t width = 0, height = 0;
 
         DkDevice device;
         DkQueue queue;
@@ -2174,10 +2174,23 @@ namespace plume
         bool vsync = true;
         int outstanding = 0; // acquired but not yet presented (diagnostics)
 
+        static bool isDocked() { return Config::DockedMode || appletGetOperationMode() == AppletOperationMode_Console; }
+
         Deko3DSwapChain(DkDevice device, DkQueue queue, const RenderSwapChainDesc &desc) : device(device), queue(queue), desc(desc)
         {
+            // The boot text console draws to the same window; it has to let go before the swap chain binds it.
+            SwitchBootConsoleExit();
+            create();
+        }
+
+        void create()
+        {
+            width = isDocked() ? 1920 : 1280;
+            height = width * 9 / 16;
+            fprintf(stderr, "swapchain: %ux%u\n", width, height);
+
             // nwindow presents RGBA8; the game only ever renders into these, so its BGRA request is harmless.
-            RenderTextureDesc textureDesc = RenderTextureDesc::ColorTarget(Width, Height, RenderFormat::R8G8B8A8_UNORM);
+            RenderTextureDesc textureDesc = RenderTextureDesc::ColorTarget(width, height, RenderFormat::R8G8B8A8_UNORM);
             uint32_t count = std::clamp(desc.textureCount, 2u, 3u);
             std::vector<const DkImage *> images;
             for (uint32_t i = 0; i < count; i++)
@@ -2192,21 +2205,25 @@ namespace plume
             }
 
             DkSwapchainMaker maker;
-            // The boot text console draws to the same window; it has to let go before the swap chain binds it.
-            SwitchBootConsoleExit();
             dkSwapchainMakerDefaults(&maker, device, nwindowGetDefault(), images.data(), count);
             swapchain = dkSwapchainCreate(&maker);
+            if (!vsync)
+                dkSwapchainSetSwapInterval(swapchain, 0);
             // No display flip: the frame came out upside down because the vertex shaders carried DXC's Vulkan Y flip
             // (deko3d's clip space is Y-up); spirv_to_dksh.ps1 / engine_shader_to_dksh.ps1 undo it with --flip-vert-y.
         }
 
-        ~Deko3DSwapChain() override
+        ~Deko3DSwapChain() override { destroy(); }
+
+        void destroy()
         {
             std::lock_guard lock(g_queueMutex);
             DkOpScope waitScope(DkOp_WaitIdle);
             dkQueueWaitIdle(queue);
             if (swapchain != nullptr)
                 dkSwapchainDestroy(swapchain);
+            swapchain = nullptr;
+            textures.clear();
         }
 
         static constexpr uint32_t DiagX = 320, DiagY = 160, DiagWidth = 640, DiagHeight = 400, DiagShot = DiagWidth * DiagHeight * 4;
@@ -2303,8 +2320,15 @@ namespace plume
         }
 
         void wait() override { }
-        bool resize() override { return true; }
-        bool needsResize() const override { return false; }
+
+        // The console was put into the dock or taken out. Called with the GPU idle and no image acquired.
+        bool needsResize() const override { return (width == 1920) != isDocked(); }
+        bool resize() override
+        {
+            destroy();
+            create();
+            return true;
+        }
 
         void setVsyncEnabled(bool enabled) override
         {
@@ -2318,8 +2342,8 @@ namespace plume
         }
 
         bool isVsyncEnabled() const override { return vsync; }
-        uint32_t getWidth() const override { return Width; }
-        uint32_t getHeight() const override { return Height; }
+        uint32_t getWidth() const override { return width; }
+        uint32_t getHeight() const override { return height; }
         RenderTexture *getTexture(uint32_t index) override { return index < textures.size() ? textures[index].get() : nullptr; }
         uint32_t getTextureCount() const override { return uint32_t(textures.size()); }
 

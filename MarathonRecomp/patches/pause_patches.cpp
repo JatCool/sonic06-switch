@@ -2,6 +2,7 @@
 #include <kernel/memory.h>
 #include <patches/aspect_ratio_patches.h>
 #include <patches/csd_modifier.h>
+#include <patches/text_patches.h>
 #include <ui/options_menu.h>
 #include <user/config.h>
 #include <app.h>
@@ -95,6 +96,7 @@ PPC_FUNC(sub_82509870)
                 }
             }
             
+            TextPatches::Translate(*pGame->m_spSystemTextBook.Get(), "msg_options");
             pPauseTask->Insert(optionsItemIndex, "options", pGame->m_spSystemTextBook.Get(), "msg_options");
 
             break;

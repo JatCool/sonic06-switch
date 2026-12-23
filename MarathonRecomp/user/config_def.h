@@ -175,6 +175,8 @@ CONFIG_DEFINE("Update", time_t, LastChecked, 0, false);
 // Havok steps per second; 0 keeps the game's 120. Experiments only: 60 breaks the Wave Ocean bridge.
 CONFIG_DEFINE("Switch", uint32_t, PhysicsStepRate, 0, false);
 CONFIG_DEFINE_LOCALISED("Switch", bool, FXAA, true, false);
+// 1920x1080 outside the dock too. ReverseNX can't do it: it changes the answer inside Nintendo's SDK, not libnx.
+CONFIG_DEFINE_LOCALISED("Switch", bool, DockedMode, false, false);
 // Hitch recorder (hitches.bin) and the button combos that record a profile or save frames; they cost frame time.
 CONFIG_DEFINE("Switch", bool, Diagnostics, false, false);
 #endif

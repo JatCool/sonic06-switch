@@ -299,6 +299,13 @@ static std::unique_ptr<RenderPipeline> g_fxaaPipeline;
 static std::unique_ptr<RenderTexture> g_fxaaTexture; // changes places with the intermediary back buffer (ApplyFxaa)
 static uint32_t g_fxaaTextureDescriptorIndex;
 static bool g_fxaaApplied; // this frame
+
+// Docked, the game draws the 3D frame in SCENE_WIDTH x SCENE_HEIGHT and it is enlarged before the interface (ApplyUpscale).
+static constexpr uint32_t SCENE_WIDTH = 1280;
+static constexpr uint32_t SCENE_HEIGHT = 720;
+static std::unique_ptr<RenderPipeline> g_upscalePipeline;
+static std::unique_ptr<RenderTexture> g_upscaledTexture; // becomes the back buffer
+static uint32_t g_upscaledTextureDescriptorIndex;
 std::atomic<uint32_t> g_switchFxaaFrames;
 std::atomic<uint32_t> g_switchEndCopiesDropped, g_switchDroppedCopiesRead; // see DropUnreadEndCopies
 #endif
@@ -1083,6 +1090,18 @@ static void BeginCommandList()
         uint32_t width = Video::s_viewportWidth;
         uint32_t height = Video::s_viewportHeight;
 
+#ifdef __SWITCH__
+        width = SCENE_WIDTH;
+        height = SCENE_HEIGHT;
+
+        if (g_backBuffer->width > SCENE_WIDTH && g_upscaledTexture == nullptr)
+        {
+            g_upscaledTextureDescriptorIndex = g_textureDescriptorAllocator.allocate();
+            g_upscaledTexture = g_device->createTexture(RenderTextureDesc::Texture2D(g_backBuffer->width, g_backBuffer->height, 1, BACKBUFFER_FORMAT, RenderTextureFlag::RENDER_TARGET));
+            g_textureDescriptorSet->setTexture(g_upscaledTextureDescriptorIndex, g_upscaledTexture.get(), RenderTextureLayout::SHADER_READ);
+        }
+#endif
+
         if (g_intermediaryBackBufferTextureWidth != width ||
             g_intermediaryBackBufferTextureHeight != height)
         {
@@ -1371,6 +1390,15 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver, bool graphicsApiRetry)
     // Set Anti-Aliasing to nearest supported level.
     Config::AntiAliasing.SnapToNearestAccessibleValue(false);
 
+#ifdef __SWITCH__
+    // Not in the options menu: these are what 60 FPS was measured with. Old configs may hold anything.
+    Config::VSync = true;
+    Config::FXAA = true;
+    Config::ShadowResolution = EShadowResolution::x1024;
+    Config::ReflectionResolution = EReflectionResolution::Quarter;
+    Config::RadialBlur = ERadialBlur::Original;
+#endif
+
     g_queue = g_device->createCommandQueue(RenderCommandListType::DIRECT);
 
     for (auto& commandList : g_commandLists)
@@ -1613,6 +1641,11 @@ bool Video::CreateHostDevice(const char* sdlVideoDriver, bool graphicsApiRetry)
     fxaaShader->setName("fxaa");
     desc.pixelShader = fxaaShader.get();
     g_fxaaPipeline = g_device->createGraphicsPipeline(desc);
+
+    auto upscaleShader = CREATE_SHADER(upscale_ps);
+    upscaleShader->setName("upscale");
+    desc.pixelShader = upscaleShader.get();
+    g_upscalePipeline = g_device->createGraphicsPipeline(desc);
 #endif
 
     // NOTE: We initially allocate this on host memory to make the installer work, even if the 4 GB memory allocation fails.
@@ -2218,6 +2251,42 @@ static void SetFramebuffer(GuestSurface* renderTarget, GuestSurface* depthStenci
 }
 
 #ifdef __SWITCH__
+// The back buffer is still the smaller 3D frame, while the game's viewport is in the TV's pixels.
+static bool IsBackBufferReduced()
+{
+    return g_backBuffer->width > SCENE_WIDTH && g_backBuffer->texture == g_intermediaryBackBufferTexture.get();
+}
+
+static void DrawFullscreenPass(RenderPipeline* pipeline, uint32_t sourceDescriptorIndex, RenderTexture* target, uint32_t width, uint32_t height)
+{
+    auto& framebuffer = g_backBuffer->framebuffers[target];
+    if (framebuffer == nullptr)
+    {
+        const RenderTexture* texture = target;
+        RenderFramebufferDesc desc;
+        desc.colorAttachments = &texture;
+        desc.colorAttachmentsCount = 1;
+        framebuffer = g_device->createFramebuffer(desc);
+    }
+
+    auto& commandList = g_commandLists[g_frame];
+    commandList->setFramebuffer(framebuffer.get());
+    commandList->setPipeline(pipeline);
+    commandList->setViewports(RenderViewport(0.0f, 0.0f, width, height));
+    commandList->setScissors(RenderRect(0, 0, width, height));
+    commandList->setGraphicsPushConstants(0, &sourceDescriptorIndex, 0, sizeof(uint32_t));
+    commandList->drawInstanced(3, 1, 0, 0);
+}
+
+// Docked: makes the smoothed 3D frame as large as the TV's picture.
+static void ApplyUpscale()
+{
+    auto& commandList = g_commandLists[g_frame];
+    commandList->barriers(RenderBarrierStage::GRAPHICS, RenderTextureBarrier(g_intermediaryBackBufferTexture.get(), RenderTextureLayout::SHADER_READ));
+    DrawFullscreenPass(g_upscalePipeline.get(), g_intermediaryBackBufferTextureDescriptorIndex, g_upscaledTexture.get(), g_backBuffer->width, g_backBuffer->height);
+    g_backBuffer->texture = g_upscaledTexture.get();
+}
+
 // Smooths the edges of the finished 3D frame, once, before anything of the interface is drawn over it: text stays sharp.
 // The result becomes the back buffer, so the frame isn't copied back.
 static void ApplyFxaa()
@@ -2231,27 +2300,13 @@ static void ApplyFxaa()
     AddBarrier(g_backBuffer, RenderTextureLayout::SHADER_READ);
     FlushBarriers();
 
-    auto& framebuffer = g_backBuffer->framebuffers[g_fxaaTexture.get()];
-    if (framebuffer == nullptr)
-    {
-        const RenderTexture* texture = g_fxaaTexture.get();
-        RenderFramebufferDesc desc;
-        desc.colorAttachments = &texture;
-        desc.colorAttachmentsCount = 1;
-        framebuffer = g_device->createFramebuffer(desc);
-    }
-
-    auto& commandList = g_commandLists[g_frame];
-    commandList->setFramebuffer(framebuffer.get());
-    commandList->setPipeline(g_fxaaPipeline.get());
-    commandList->setViewports(RenderViewport(0.0f, 0.0f, g_intermediaryBackBufferTextureWidth, g_intermediaryBackBufferTextureHeight));
-    commandList->setScissors(RenderRect(0, 0, g_intermediaryBackBufferTextureWidth, g_intermediaryBackBufferTextureHeight));
-    commandList->setGraphicsPushConstants(0, &g_intermediaryBackBufferTextureDescriptorIndex, 0, sizeof(uint32_t));
-    commandList->drawInstanced(3, 1, 0, 0);
+    DrawFullscreenPass(g_fxaaPipeline.get(), g_intermediaryBackBufferTextureDescriptorIndex, g_fxaaTexture.get(), g_intermediaryBackBufferTextureWidth, g_intermediaryBackBufferTextureHeight);
 
     std::swap(g_intermediaryBackBufferTexture, g_fxaaTexture);
     std::swap(g_intermediaryBackBufferTextureDescriptorIndex, g_fxaaTextureDescriptorIndex);
     g_backBuffer->texture = g_intermediaryBackBufferTexture.get();
+    if (IsBackBufferReduced())
+        ApplyUpscale();
     g_backBuffer->layout = RenderTextureLayout::COLOR_WRITE;
 
     // Same as after the copy passes (ExecutePendingStretchRectCommands).
@@ -3063,7 +3118,16 @@ static void ProcRenderCommand(const RenderCommands::ExecuteCommandList& cmd)
     if (g_swapChainValid)
     {
         auto swapChainTexture = g_swapChain->getTexture(g_backBufferIndex);
-        if (g_backBuffer->texture == g_intermediaryBackBufferTexture.get())
+        uint32_t backBufferDescriptorIndex = g_intermediaryBackBufferTextureDescriptorIndex;
+        bool isIntermediary = g_backBuffer->texture == g_intermediaryBackBufferTexture.get();
+#ifdef __SWITCH__
+        if (g_upscaledTexture != nullptr && g_backBuffer->texture == g_upscaledTexture.get())
+        {
+            backBufferDescriptorIndex = g_upscaledTextureDescriptorIndex;
+            isIntermediary = true;
+        }
+#endif
+        if (isIntermediary)
         {
             struct
             {
@@ -3081,7 +3145,7 @@ static void ProcRenderCommand(const RenderCommands::ExecuteCommandList& cmd)
             float offset = (Config::Brightness - 0.5f) * 1.2f;
 
             constants.gamma = 1.0f / std::clamp(constants.gamma + offset, 0.1f, 4.0f);
-            constants.textureDescriptorIndex = g_intermediaryBackBufferTextureDescriptorIndex;
+            constants.textureDescriptorIndex = backBufferDescriptorIndex;
 
             constants.viewportOffsetX = (static_cast<int32_t>(g_swapChain->getWidth()) - static_cast<int32_t>(Video::s_viewportWidth)) / 2;
             constants.viewportOffsetY = (static_cast<int32_t>(g_swapChain->getHeight()) - static_cast<int32_t>(Video::s_viewportHeight)) / 2;
@@ -3099,7 +3163,7 @@ static void ProcRenderCommand(const RenderCommands::ExecuteCommandList& cmd)
 
             RenderTextureBarrier srcBarriers[] =
             {
-                RenderTextureBarrier(g_intermediaryBackBufferTexture.get(), RenderTextureLayout::SHADER_READ),
+                RenderTextureBarrier(g_backBuffer->texture, RenderTextureLayout::SHADER_READ),
                 RenderTextureBarrier(swapChainTexture, RenderTextureLayout::COLOR_WRITE)
             };
 
@@ -3230,9 +3294,24 @@ static void FlushViewport()
 {
     auto& commandList = g_commandLists[g_frame];
 
+#ifdef __SWITCH__
+    static bool s_isReduced;
+    const bool isReduced = g_renderTarget == g_backBuffer && IsBackBufferReduced();
+    if (std::exchange(s_isReduced, isReduced) != isReduced)
+        g_dirtyStates.viewport = g_dirtyStates.scissorRect = true;
+    const float scale = isReduced ? float(SCENE_WIDTH) / g_backBuffer->width : 1.0f;
+#endif
+
     if (g_dirtyStates.viewport)
     {
         auto viewport = g_viewport;
+
+#ifdef __SWITCH__
+        viewport.x *= scale;
+        viewport.y *= scale;
+        viewport.width *= scale;
+        viewport.height *= scale;
+#endif
 
         if (viewport.minDepth > viewport.maxDepth)
             std::swap(viewport.minDepth, viewport.maxDepth);
@@ -3249,6 +3328,14 @@ static void FlushViewport()
             g_viewport.y,
             g_viewport.x + g_viewport.width,
             g_viewport.y + g_viewport.height);
+
+#ifdef __SWITCH__
+        if (isReduced)
+        {
+            scissorRect = RenderRect(int32_t(scissorRect.left * scale), int32_t(scissorRect.top * scale),
+                int32_t(ceilf(scissorRect.right * scale)), int32_t(ceilf(scissorRect.bottom * scale)));
+        }
+#endif
 
         commandList->setScissors(scissorRect);
 
@@ -4074,6 +4161,18 @@ static bool FlushRenderStateForRenderThread()
 
     auto renderTarget = g_pipelineState.colorWriteEnable ? g_renderTarget : nullptr;
     auto depthStencil = g_pipelineState.zEnable || g_pipelineState.stencilEnable ? g_depthStencil : nullptr;
+
+#ifdef __SWITCH__
+    // Docked, the back buffer (1920x1080) is larger than the game's depth buffer: the GPU would write past its end.
+    if (g_renderTarget == g_backBuffer && !IsBackBufferReduced() && depthStencil != nullptr && depthStencil->width < g_backBuffer->width)
+    {
+        static bool s_isLogged;
+        if (!std::exchange(s_isLogged, true))
+            fprintf(stderr, "back buffer drawn without its smaller depth buffer\n");
+        renderTarget = g_backBuffer; // something has to be bound even if only depth was to be written
+        depthStencil = nullptr;
+    }
+#endif
 
     bool foundAny = PopulateBarriersForStretchRect(renderTarget, depthStencil);
 

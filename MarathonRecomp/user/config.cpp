@@ -1,6 +1,7 @@
 #include "config.h"
 #include <hid/hid.h>
 #include <os/logger.h>
+#include <patches/ukrainian_patches.h>
 #include <ui/game_window.h>
 #include <ui/options_menu.h>
 #include <user/paths.h>
@@ -18,7 +19,8 @@ CONFIG_DEFINE_ENUM_TEMPLATE(ELanguage)
     { "German",   ELanguage::German },
     { "French",   ELanguage::French },
     { "Spanish",  ELanguage::Spanish },
-    { "Italian",  ELanguage::Italian }
+    { "Italian",  ELanguage::Italian },
+    { "Ukrainian", ELanguage::Ukrainian }
 };
 
 CONFIG_DEFINE_ENUM_TEMPLATE(ECameraRotationMode)
@@ -516,6 +518,12 @@ std::string_view ConfigDef<T, isHidden>::GetName() const
 template<typename T, bool isHidden>
 std::string ConfigDef<T, isHidden>::GetNameLocalised(ELanguage language) const
 {
+    if (language == ELanguage::Ukrainian)
+    {
+        if (const auto pText = Ukrainian::Find("config", Name))
+            return *pText;
+    }
+
     if (Locale != nullptr)
     {
         auto languageFindResult = Locale->find(language);
@@ -532,6 +540,12 @@ std::string ConfigDef<T, isHidden>::GetNameLocalised(ELanguage language) const
 template<typename T, bool isHidden>
 std::string ConfigDef<T, isHidden>::GetDescription(ELanguage language) const
 {
+    if (language == ELanguage::Ukrainian)
+    {
+        if (const auto pText = Ukrainian::Find("config", Name + "#"))
+            return *pText;
+    }
+
     if (Locale != nullptr)
     {
         auto languageFindResult = Locale->find(language);
@@ -573,6 +587,12 @@ std::string ConfigDef<T, isHidden>::GetValueLocalised(ELanguage language) const
             : Localise("Common_Off");
     }
 
+    if (language == ELanguage::Ukrainian)
+    {
+        if (const auto pText = Ukrainian::Find("config", Name + "=" + ToString(false)))
+            return *pText;
+    }
+
     if (locale != nullptr)
     {
         ELanguage languages[] = { language, ELanguage::English };
@@ -608,6 +628,12 @@ std::string ConfigDef<T, isHidden>::GetValueDescription(ELanguage language) cons
     else if constexpr (std::is_same_v<T, bool>)
     {
         return "";
+    }
+
+    if (language == ELanguage::Ukrainian)
+    {
+        if (const auto pText = Ukrainian::Find("config", Name + "=" + ToString(false) + "#"))
+            return *pText;
     }
 
     if (locale != nullptr)

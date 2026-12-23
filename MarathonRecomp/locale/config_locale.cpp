@@ -67,7 +67,8 @@ CONFIG_DEFINE_ENUM_LOCALE(ELanguage)
             { ELanguage::German,   { "Deutsch", "" } },
             { ELanguage::French,   { "Français", "" } },
             { ELanguage::Spanish,  { "Español", "" } },
-            { ELanguage::Italian,  { "Italiano", "" } }
+            { ELanguage::Italian,  { "Italiano", "" } },
+            { ELanguage::Ukrainian, { "Українська", "" } }
         }
     }
 };
@@ -649,6 +650,16 @@ CONFIG_DEFINE_LOCALE(FXAA)
     { ELanguage::French,   { "Anticrénelage", "Lisse les bords crénelés (FXAA)." } },
     { ELanguage::Spanish,  { "Anti-Aliasing", "Suaviza los dientes de sierra (FXAA)." } },
     { ELanguage::Italian,  { "Anti-Aliasing", "Smussa i bordi seghettati (FXAA)." } }
+};
+
+CONFIG_DEFINE_LOCALE(DockedMode)
+{
+    { ELanguage::English,  { "Docked Mode", "Draw in 1920x1080 even when the console is not in the dock. Needs a faster GPU clock." } },
+    { ELanguage::Japanese, { "TVモード", "ドックに接続していなくても1920x1080 で描画します GPUの負荷が増えます" } },
+    { ELanguage::German,   { "TV-Modus", "Zeichnet in 1920x1080, auch wenn die Konsole nicht im Dock steht. Belastet die GPU stärker." } },
+    { ELanguage::French,   { "Mode téléviseur", "Affiche en 1920x1080 même hors de la station d'accueil. Sollicite davantage le GPU." } },
+    { ELanguage::Spanish,  { "Modo televisor", "Dibuja en 1920x1080 aunque la consola no esté en la base. Exige más a la GPU." } },
+    { ELanguage::Italian,  { "Modalità TV", "Disegna in 1920x1080 anche fuori dalla base. Richiede di più alla GPU." } }
 };
 #endif
 

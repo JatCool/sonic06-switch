@@ -24,6 +24,7 @@ output from `out/analysis/gen42/on` (`relaxed_memory = true`) and `gen42/off` (`
 - `mopp55/run.sh [mut]` (perf55): Havok's box query of a collision tree on random trees, recompiled against native. Runs from the repository root, after a build.
 - `move54/run.sh [mut]` (perf54): Havok's step of one body, recompiled against native; `mut` also runs broken versions. Runs from the repository root, after a build.
 - `node shaders60/cube.js <old GLSL> <new GLSL>` (perf58): every cube texture fetch of the game's shaders uses the standard face coordinates, so the simplified `cube` in `toolchains/shader_common_deko.h` is right. The two folders come from `toolchains/spirv_to_dksh.ps1 -KeepGlsl` before and after the change.
+- `node upscale73/upscale.js <out.html> <input 1280x720> <truth 1920x1080> <upscale_ps.frag.glsl>...` (perf73): runs the docked mode's enlarging shader in a browser on a shrunk picture and prints how close it is to the original next to a linear enlargement (28.66 and 29.49 dB), and how many pixel groups are flat (cheap).
 - `node fxaa61/fxaa.js <fxaa.frag.glsl> <out.html> [picture.jpg]` (perf61): runs the FXAA shader in a browser and prints the edge error before and after. The GLSL comes from `toolchains/engine_shader_to_dksh.ps1 -KeepGlsl`.
 - `queue50/run.sh <exe>` (perf50, render command batches): needs nothing from the game; runs from the repository root.
 - `guard49/` (perf49, Havok world check): put `havok_guard_switch.cpp` without its `ppc_context.h` line next to it as `guard.inc`, then `run.sh t`.

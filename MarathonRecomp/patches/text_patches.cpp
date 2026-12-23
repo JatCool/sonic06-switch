@@ -5,13 +5,54 @@
 #include <os/logger.h>
 #include <user/config.h>
 #include <app.h>
+#include "ukrainian_patches.h"
+
+static void SetText(Sonicteam::TextCard& rTextCard, const std::string& text)
+{
+    const auto wideMessage = TransformUTF8ToWString(text);
+    const auto wideMessageLen = wideMessage.length() + 1;
+
+    // The card stays in its book: replace the text once, it may be on screen the next time the card is loaded.
+    if (const auto pOldText = rTextCard.m_pText.get())
+    {
+        size_t i = 0;
+
+        while (i < wideMessageLen && pOldText[i] == char16_t(ByteSwap(wideMessage.c_str()[i])))
+            i++;
+
+        if (i == wideMessageLen)
+            return;
+    }
+
+    const auto pText = reinterpret_cast<char16_t*>(Guest_New(wideMessageLen * sizeof(char16_t)));
+
+    for (size_t i = 0; i < wideMessageLen; i++)
+        pText[i] = ByteSwap(wideMessage.c_str()[i]);
+
+    rTextCard.m_spResource.reset(reinterpret_cast<unsigned char*>(pText), 0x820334C4);
+    rTextCard.m_pText = pText;
+}
+
+void TextPatches::Translate(Sonicteam::TextBook& rTextBook, const char* pKey)
+{
+    if (!Ukrainian::IsActive())
+        return;
+
+    const auto pText = Ukrainian::Find(rTextBook.m_Name.c_str(), pKey);
+    const auto it = rTextBook.m_TextCards.find(pKey);
+
+    if (pText && it != rTextBook.m_TextCards.end())
+        SetText(*it->second, *pText);
+}
 
 // Load text card.
 PPC_FUNC_IMPL(__imp__sub_825ECB48);
 PPC_FUNC(sub_825ECB48)
 {
+    const auto pTextBook = reinterpret_cast<const Sonicteam::TextBook*>(base + ctx.r4.u32);
     const auto pKey = reinterpret_cast<const char*>(base + ctx.r5.u32);
 
+    const char* pRedirectedKey = pKey;
     char* pNewKey{};
 
     for (auto& redirect : TextPatches::s_redirectedMessages)
@@ -22,6 +63,7 @@ PPC_FUNC(sub_825ECB48)
         pNewKey = reinterpret_cast<char*>(Guest_New(strlen(redirect.second) + 1));
 
         strcpy(pNewKey, redirect.second);
+        pRedirectedKey = redirect.second;
 
         ctx.r5.u32 = g_memory.MapVirtual(pNewKey);
     }
@@ -40,17 +82,15 @@ PPC_FUNC(sub_825ECB48)
         if (HashStr(pKey) != rReplacement.first)
             continue;
 
-        const auto wideMessage = TransformUTF8ToWString(Localise(rReplacement.second.pKey));
-        const auto wideMessageLen = wideMessage.length() + 1;
-
-        const auto pText = reinterpret_cast<char16_t*>(Guest_New(wideMessageLen * sizeof(char16_t)));
-
-        for (size_t i = 0; i < wideMessageLen; i++)
-            pText[i] = ByteSwap(wideMessage.c_str()[i]);
-
-        (*pspTextCard)->m_spResource.reset(reinterpret_cast<unsigned char*>(pText), 0x820334C4);
-        (*pspTextCard)->m_pText = pText;
+        SetText(**pspTextCard, Localise(rReplacement.second.pKey));
         (*pspTextCard)->m_pVariables = reinterpret_cast<const char*>(0x8200139C);
+    }
+
+    if (pspTextCard->get() && Ukrainian::IsActive())
+    {
+        // Pictures, sounds and numbers stay: the translation has the same "$" in the same order.
+        if (const auto pText = Ukrainian::Find(pTextBook->m_Name.c_str(), pRedirectedKey))
+            SetText(**pspTextCard, *pText);
     }
 }
 

@@ -60,7 +60,7 @@ void AchievementOverlay::Draw()
         s_isVisible = true;
         g_isClosing = false;
         g_appearTime = ImGui::GetTime();
-        g_achievement = g_xdbfWrapper.GetAchievement((EXDBFLanguage)Config::Language.Value, s_queue.front());
+        g_achievement = g_xdbfWrapper.GetAchievement((EXDBFLanguage)GetGameLanguage(), s_queue.front());
         s_queue.pop();
 
         Game_PlaySound("deside");

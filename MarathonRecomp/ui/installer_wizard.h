@@ -8,4 +8,5 @@ struct InstallerWizard
     static void Draw();
     static void Shutdown();
     static bool Run(std::filesystem::path installPath, bool skipGame);
+    static void RunLanguageMenu(); // only asks for the language
 };

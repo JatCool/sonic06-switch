@@ -261,7 +261,7 @@ void XamShowMessageBoxUIEx()
 
 uint32_t XGetLanguage()
 {
-    return (uint32_t)Config::Language.Value;
+    return (uint32_t)GetGameLanguage();
 }
 
 uint32_t XGetAVPack()
