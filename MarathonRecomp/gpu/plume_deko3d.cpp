@@ -11,6 +11,10 @@
 
 #include <sys/stat.h>
 #include <os/switch/libnx.h>
+extern "C" {
+#include <switch/nvidia/map.h>
+#include <switch/nvidia/address_space.h>
+}
 #include <deko3d.h>
 
 #include <algorithm>
@@ -56,6 +60,36 @@ extern "C" Result __wrap_nwindowDequeueBuffer(NWindow *nw, s32 *out_slot, NvMult
 
     fprintf(stderr, "nwindowDequeueBuffer: giving up, 0x%X\n", rc);
     return rc;
+}
+
+// The graphics service keeps its records of our GPU memory in memory we lend it. libnx's 8 MB seem to hold about 2000 blocks:
+// each texture is one, mapped three times. Soleanna needs 2080 (run77), and deko3d aborted while it loaded.
+extern "C" { u32 __nx_nv_transfermem_size = 32 * 1024 * 1024; }
+
+static std::atomic<uint32_t> g_gpuBlocks, g_gpuBlocksMost;
+static std::atomic<uint64_t> g_gpuBlockBytes;
+
+// Also wrapped: deko3d aborts when one of these fails and doesn't say which or why.
+static Result ReportMapFailure(const char *what, Result rc)
+{
+    if (R_FAILED(rc))
+    {
+        fprintf(stderr, "%s failed: 0x%X; %u GPU blocks, %llu MB\n", what, rc, g_gpuBlocks.load(), (unsigned long long)(g_gpuBlockBytes >> 20));
+        fflush(stderr);
+    }
+    return rc;
+}
+
+extern "C" Result __real_nvMapCreate(NvMap *m, void *cpu_addr, u32 size, u32 align, NvKind kind, bool is_cpu_cacheable);
+extern "C" Result __wrap_nvMapCreate(NvMap *m, void *cpu_addr, u32 size, u32 align, NvKind kind, bool is_cpu_cacheable)
+{
+    return ReportMapFailure("nvMapCreate", __real_nvMapCreate(m, cpu_addr, size, align, kind, is_cpu_cacheable));
+}
+
+extern "C" Result __real_nvAddressSpaceMap(NvAddressSpace *a, u32 nvmap_handle, bool is_gpu_cacheable, NvKind kind, iova_t *iova_out);
+extern "C" Result __wrap_nvAddressSpaceMap(NvAddressSpace *a, u32 nvmap_handle, bool is_gpu_cacheable, NvKind kind, iova_t *iova_out)
+{
+    return ReportMapFailure("nvAddressSpaceMap", __real_nvAddressSpaceMap(a, nvmap_handle, is_gpu_cacheable, kind, iova_out));
 }
 
 // Also wrapped: deko3d checks these to put a queue in the error state; the details go to stderr.txt.
@@ -568,6 +602,7 @@ namespace plume
                     fprintf(stderr, "; gpu frame %.1f (most %.1f) ms, %u depth only restores, %u fxaa, %u end copies dropped (%u read later)", g_gpuFrameNs.exchange(0) / 1e6 / gpuFrames, g_gpuSlowestFrameNs.exchange(0) / 1e6, g_switchDepthOnlyRestores.exchange(0),
                         g_switchFxaaFrames.exchange(0), g_switchEndCopiesDropped.exchange(0), g_switchDroppedCopiesRead.exchange(0));
                 }
+                fprintf(stderr, "; %u GPU blocks (most %u), %llu MB", g_gpuBlocks.load(), g_gpuBlocksMost.load(), (unsigned long long)(g_gpuBlockBytes >> 20));
                 // Game CPU frame (main thread, without present/limiter), main waiting for the render thread.
                 if (frames)
                     fprintf(stderr, "; main %.1f (of it waiting on game jobs %.1f) render wait %.1f ms", g_switchCpuFrameUs.exchange(0) / 1e3 / frames,
@@ -673,6 +708,10 @@ namespace plume
             if (block == nullptr)
                 return false;
 
+            g_gpuBlockBytes += blockSize;
+            const uint32_t blocks = ++g_gpuBlocks;
+            for (uint32_t most = g_gpuBlocksMost; blocks > most && !g_gpuBlocksMost.compare_exchange_strong(most, blocks);) { }
+
             DkGpuAddr addr = dkMemBlockGetGpuAddr(block);
             offset = uint32_t(((addr + alignment - 1) & ~DkGpuAddr(alignment - 1)) - addr);
             {
@@ -696,6 +735,8 @@ namespace plume
         {
             if (block != nullptr)
             {
+                g_gpuBlocks--;
+                g_gpuBlockBytes -= dkMemBlockGetSize(block);
                 const uint32_t i = g_freedCount++;
                 g_freedRanges[i % std::size(g_freedRanges)] = { dkMemBlockGetGpuAddr(block), dkMemBlockGetSize(block), flags, armGetSystemTick() };
                 if (imageGpu != 0)

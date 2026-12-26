@@ -396,7 +396,7 @@ elseif (APPLE)
     endif()
 elseif (NINTENDO_SWITCH)
     # Version of the Switch edition, shown by the homebrew menu and the port's menus; res/version.txt is upstream's.
-    set(SWITCH_NACP_VERSION "v1.1.0")
+    set(SWITCH_NACP_VERSION "v1.1.1")
 
     add_executable(MarathonRecomp ${MARATHON_RECOMP_CXX_SOURCES})
     set_source_files_properties("ui/imgui_utils.cpp" PROPERTIES COMPILE_DEFINITIONS "SWITCH_EDITION_VERSION=\"${SWITCH_NACP_VERSION}\"")
@@ -496,7 +496,7 @@ if (NINTENDO_SWITCH)
     target_sources(MarathonRecomp PRIVATE "gpu/plume_deko3d.cpp" "gpu/plume_deko3d_convert.cpp")
     target_link_libraries(MarathonRecomp PRIVATE deko3d z) # z: native inflate for the guest archive loader (guest_math_switch.cpp)
     # deko3d aborts on a failed dequeue without the reason; plume_deko3d.cpp logs and retries it.
-    target_link_options(MarathonRecomp PRIVATE "-Wl,--wrap=nwindowDequeueBuffer" "-Wl,--wrap=nvGpuChannelGetErrorNotification" "-Wl,--wrap=nvGpuChannelGetErrorInfo" "-Wl,--wrap=threadStart")
+    target_link_options(MarathonRecomp PRIVATE "-Wl,--wrap=nwindowDequeueBuffer" "-Wl,--wrap=nvMapCreate" "-Wl,--wrap=nvAddressSpaceMap" "-Wl,--wrap=nvGpuChannelGetErrorNotification" "-Wl,--wrap=nvGpuChannelGetErrorInfo" "-Wl,--wrap=threadStart")
     # Hot functions side by side (they were spread over 30 MB). Made from a console profile by switch/scripts/section_order.pl;
     # names that no longer exist are ignored.
     target_link_options(MarathonRecomp PRIVATE "-Wl,--section-ordering-file=${CMAKE_SOURCE_DIR}/switch/section_order.ld")
